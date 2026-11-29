@@ -9,6 +9,7 @@ import sharp from 'sharp';
 
 const htmlLimit = 256 * 1024;
 const imageLimit = 2 * 1024 * 1024;
+const jsonLimit = 64 * 1024;
 const ownAddresses = new Set(Object.values(networkInterfaces()).flat().map(item => item?.address));
 
 export function publicAddress(address) {
@@ -26,7 +27,10 @@ function webUrl(value, base) {
   return url;
 }
 
+// kind: false = página HTML, true = imagem, 'json' = resposta oEmbed.
 async function download(initial, image, signal) {
+  const json = image === 'json';
+  if (json) image = false;
   let url = webUrl(initial);
   for (let hop = 0; hop < 4; hop++) {
     signal.throwIfAborted();
@@ -37,7 +41,7 @@ async function download(initial, image, signal) {
       const req = transport.get(url, {
         agent:false, family:4, autoSelectFamily:false, signal,
         lookup:(_host, _options, done) => done(null, addresses[0].address, 4),
-        headers:{Accept:image ? 'image/avif,image/webp,image/jpeg,image/png,image/gif' : 'text/html', 'User-Agent':'ProgressoGang-LinkPreview/1.0'},
+        headers:{Accept:image ? 'image/avif,image/webp,image/jpeg,image/png,image/gif' : json ? 'application/json' : 'text/html', 'User-Agent':'ProgressoGang-LinkPreview/1.0'},
       }, resolve);
       req.on('error', reject);
     });
@@ -47,16 +51,16 @@ async function download(initial, image, signal) {
         continue;
       }
       const type = (response.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-      if (response.statusCode !== 200 || !(image ? /^image\/(?:jpeg|png|gif|webp|avif)$/.test(type) : type === 'text/html')) throw Error('Formato indisponível');
-      const limit = image ? imageLimit : htmlLimit;
+      if (response.statusCode !== 200 || !(image ? /^image\/(?:jpeg|png|gif|webp|avif)$/.test(type) : json ? /^(?:application|text)\/json$/.test(type) : type === 'text/html')) throw Error('Formato indisponível');
+      const limit = image ? imageLimit : json ? jsonLimit : htmlLimit;
       let size = 0;
       const chunks = [];
       for await (const chunk of response) {
         chunks.push(chunk.subarray(0, limit - size));
         size += chunk.length;
-        if (size >= limit || (!image && chunk.toString().toLowerCase().includes('</head>'))) break;
+        if (size >= limit || (!image && !json && chunk.toString().toLowerCase().includes('</head>'))) break;
       }
-      if (image && size >= limit) throw Error('Imagem muito grande');
+      if ((image || json) && size >= limit) throw Error('Resposta muito grande');
       return {url, body:Buffer.concat(chunks)};
     } finally { response.destroy(); }
   }
@@ -86,8 +90,30 @@ export function extractCard(html, base) {
     description:clean(fields.get('og:description') || fields.get('description'), 260), image};
 }
 
+// Sites de vídeo informam título e canal pelo oEmbed, como o Discord usa no cartão.
+export function oembedUrl(href) {
+  const url = new URL(href), host = url.hostname.toLowerCase().replace(/^(?:www|m|music)./, '');
+  const endpoint = ['youtube.com', 'youtu.be'].includes(host) ? 'https://www.youtube.com/oembed?format=json&url='
+    : host === 'vimeo.com' ? 'https://vimeo.com/api/oembed.json?url='
+    : host === 'tiktok.com' ? 'https://www.tiktok.com/oembed?url=' : null;
+  return endpoint && endpoint + encodeURIComponent(url.href);
+}
+
+export function oembedCard(body) {
+  const data = JSON.parse(body);
+  const clean = (s, max) => typeof s === 'string' ? s.replace(/s+/g,' ').trim().slice(0,max) : '';
+  return {title:clean(data.title, 180), author:clean(data.author_name, 100), description:''};
+}
+
 async function makeCard(href) {
   const signal = AbortSignal.timeout(5500);
+  const oembed = oembedUrl(href);
+  if (oembed) {
+    try {
+      const card = oembedCard((await download(oembed, 'json', signal)).body.toString('utf8'));
+      if (card.title) return card;
+    } catch { /* Sem oEmbed: tenta a página normal. */ }
+  }
   const page = await download(href, false, signal);
   const {title, description, image} = extractCard(page.body.toString('utf8'), page.url);
   let thumbnail;

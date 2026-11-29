@@ -1,4 +1,4 @@
-import { extractCard, publicAddress } from './link-preview.js';
+import { extractCard, oembedCard, oembedUrl, publicAddress } from './link-preview.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, rmdirSync } from 'node:fs';
@@ -803,6 +803,16 @@ test('somente administradores concedem a insígnia de Membro Fundador', async ()
   } finally { await app.close(); }
 });
 
+test('vídeos usam o oEmbed do site para mostrar título e canal',()=>{
+  assert.equal(oembedUrl('https://www.youtube.com/watch?v=ItY99vTq4BM'),'https://www.youtube.com/oembed?format=json&url='+encodeURIComponent('https://www.youtube.com/watch?v=ItY99vTq4BM'));
+  assert.ok(oembedUrl('https://youtu.be/ItY99vTq4BM').startsWith('https://www.youtube.com/oembed?'));
+  assert.ok(oembedUrl('https://vimeo.com/76979871').startsWith('https://vimeo.com/api/oembed.json?'));
+  assert.ok(oembedUrl('https://www.tiktok.com/@a/video/7234567890123456789').startsWith('https://www.tiktok.com/oembed?'));
+  assert.equal(oembedUrl('https://example.com/watch?v=x'),null);
+  assert.equal(oembedUrl('https://youtube.com.evil.example/watch'),null);
+  assert.deepEqual(oembedCard(JSON.stringify({title:'VITÓRIA X SANTOS | AO VIVO',author_name:'ge tv',html:'<iframe>'})),{title:'VITÓRIA X SANTOS | AO VIVO',author:'ge tv',description:''});
+  assert.deepEqual(oembedCard(JSON.stringify({title:42})),{title:'',author:'',description:''});
+});
 test('prévia extrai metadados públicos e aceita notícia sem imagem',()=>{
   const html='<html><head><title>Título alternativo</title><meta content="Sol &amp; chuva" property="og:title"><meta name="description" content="Notícia do dia"><meta property="og:image" content="/foto.jpg"></head></html>';
   assert.deepEqual(extractCard(html,'https://example.org/a'),{title:'Sol & chuva',description:'Notícia do dia',image:'https://example.org/foto.jpg'});

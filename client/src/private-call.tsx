@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { MediaDeviceMenu, RoomAudioRenderer, RoomContext, StartAudio, TrackToggle, VideoTrack, isTrackReference, useConnectionState, useIsSpeaking, useLocalParticipant, useParticipants, useTracks } from '@livekit/components-react';
 import type { TrackReference } from '@livekit/components-react';
-import { ConnectionState, DisconnectReason, Room, RoomEvent, ScreenSharePresets, Track } from 'livekit-client';
+import { ConnectionState, DisconnectReason, Room, RoomEvent, Track, VideoPreset } from 'livekit-client';
+import { sharePlan } from './screen-share-quality';
+import type { ShareQuality } from './screen-share-quality';
 import type { Participant } from 'livekit-client';
 import { jsonApi } from './api';
 import { useAccount } from './accounts';
@@ -21,12 +24,14 @@ export type CallControl = { active: boolean; end: () => Promise<void> };
 type Mode = 'window' | 'mini' | 'full';
 type Confirm = { title: string; text: string; accept: string; resolve: (ok: boolean) => void };
 const REASONS: Record<string, string> = { ended: 'Chamada encerrada', declined: 'Chamada recusada', missed: 'Chamada não atendida', canceled: 'Chamada cancelada' };
+// Mesma configuração das lives dos canais (screen-share-quality): sem ela, o padrão do LiveKit é 15 qps.
 const QUALITY = {
-  detail: { label: 'Texto nítido · 1080p, 15 qps', preset: ScreenSharePresets.h1080fps15, hint: 'detail' as const, frameRate: 15, height: 1080 },
-  motion: { label: 'Movimento · 720p, 30 qps', preset: ScreenSharePresets.h720fps30, hint: 'motion' as const, frameRate: 30, height: 720 },
-  high: { label: 'Alta · 1080p, 30 qps', preset: ScreenSharePresets.h1080fps30, hint: 'motion' as const, frameRate: 30, height: 1080 },
-  economy: { label: 'Econômica · 720p, 5 qps', preset: ScreenSharePresets.h720fps5, hint: 'detail' as const, frameRate: 5, height: 720 },
+  fluid: { label: 'Fluidez · 1080p, 60 qps (jogos e vídeos)', choice: { resolution: '1080', framerate: 60, bitrate: 'equilibrada', priority: 'fluidez' } as ShareQuality, hint: 'motion' as const, frameRate: 60, height: 1080 },
+  high: { label: 'Equilíbrio · 1080p, 30 qps', choice: { resolution: '1080', framerate: 30, bitrate: 'equilibrada', priority: 'equilibrio' } as ShareQuality, hint: 'motion' as const, frameRate: 30, height: 1080 },
+  detail: { label: 'Texto nítido · 1440p, 30 qps', choice: { resolution: '1440', framerate: 30, bitrate: 'equilibrada', priority: 'nitidez' } as ShareQuality, hint: 'detail' as const, frameRate: 30, height: 1440 },
+  economy: { label: 'Econômica · 720p, 30 qps', choice: { resolution: '720', framerate: 30, bitrate: 'economica', priority: 'fluidez' } as ShareQuality, hint: 'motion' as const, frameRate: 30, height: 720 },
 };
+const browser = () => ({ safari: /^((?!chrome|chromium|crios|fxios|edg|android).)*safari/i.test(navigator.userAgent), firefox: /\bFirefox\//.test(navigator.userAgent) });
 type Quality = keyof typeof QUALITY;
 const canShareScreen = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices && 'getDisplayMedia' in navigator.mediaDevices;
 const canChooseOutput = () => typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
@@ -218,7 +223,7 @@ function FloatingCall({ call, phase, error, onDismissError, onHangup, onRejoin }
   const shareAudio = useTracks([Track.Source.ScreenShareAudio], { onlySubscribed: false });
   const [mode, setMode] = useState<Mode>('window');
   const [sharing, setSharing] = useState(false);
-  const [quality, setQuality] = useState<Quality>('detail');
+  const [quality, setQuality] = useState<Quality>('fluid');
   const [deviceError, setDeviceError] = useState('');
   const [volume, setVolume] = useSharedVolume();
   const [elapsed, setElapsed] = useState(0);
@@ -314,7 +319,8 @@ function FloatingCall({ call, phase, error, onDismissError, onHangup, onRejoin }
       {(error || deviceError) && <p className="pc-error" role="alert">{error || deviceError}<button className="icon-button" aria-label="Fechar aviso" onClick={() => { onDismissError(); setDeviceError(''); }}><Glyph name="close" size={14} /></button></p>}
       {controls}
     </>}
-    {sharing && <ShareDialog quality={quality} onQuality={setQuality} onClose={() => setSharing(false)} onError={deviceFailure} />}
+    {/* Fora da janela flutuante: ela usa transform para ser arrastada, o que prenderia a janela de compartilhar a ela. */}
+    {sharing && createPortal(<ShareDialog quality={quality} onQuality={setQuality} onClose={() => setSharing(false)} onError={deviceFailure} />, document.body)}
   </section>;
 }
 
@@ -329,7 +335,8 @@ function ShareDialog({ quality, onQuality, onClose, onError }: { quality: Qualit
     const option = QUALITY[quality];
     try {
       // A captura só começa após esta confirmação e a escolha no seletor do próprio navegador.
-      await localParticipant.setScreenShareEnabled(true, { audio, systemAudio: audio ? 'include' : 'exclude', suppressLocalAudioPlayback: true, video: { displaySurface: surface }, resolution: option.preset.resolution, contentHint: option.hint, selfBrowserSurface: 'exclude', surfaceSwitching: 'include' }, { screenShareEncoding: option.preset.encoding });
+      const plan = sharePlan(option.choice, browser());
+      await localParticipant.setScreenShareEnabled(true, { audio, systemAudio: audio ? 'include' : 'exclude', suppressLocalAudioPlayback: true, video: { displaySurface: surface }, ...plan.capture, selfBrowserSurface: 'exclude', surfaceSwitching: 'include' }, { screenShareEncoding: plan.encoding, screenShareSimulcastLayers: plan.layers.map(layer => new VideoPreset(layer.width, layer.height, layer.maxBitrate, layer.maxFramerate)), degradationPreference: plan.degradationPreference, videoCodec: plan.videoCodec });
       onClose();
     } catch (cause) { if (!(cause instanceof DOMException && cause.name === 'NotAllowedError')) onError(); onClose(); }
     finally { setBusy(false); }

@@ -11,6 +11,10 @@ import type { Conversation } from './connections-context';
 import { usePrivateCall } from './private-call-context';
 import { PersonAvatar } from './person-avatar';
 import { Glyph } from './glyphs';
+import { GiphyMessage, LinkedMessage } from './channel-chat';
+import { GifPicker } from './gif-picker';
+import type { GifResult } from './gif-picker';
+import { gifId, gifMessage } from './giphy';
 
 type Reply = { id: number; name?: string; text?: string; user_id?: string | null; deleted: boolean };
 type DirectMessage = { id: number; name: string; text: string; timestamp: number; user_id: string | null; edited_at: number | null; reply?: Reply | null; canEdit: boolean; canDelete: boolean; attachments?: Attachment[] };
@@ -35,7 +39,7 @@ function MessageMenu({ message, mine, onReply, onEdit, onDelete, onReport }: { m
     panel.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 170)) + 'px';
     panel.showPopover();
   }
-  const item = (label: string, action: () => void) => <button onClick={() => { menu.current?.hidePopover(); action(); }}>{label}</button>;
+  const item = (label: string, action: () => void) => <button role="menuitem" onClick={() => { menu.current?.hidePopover(); action(); }}>{label}</button>;
   return <>
     <button className="message-options-trigger" onClick={toggle} aria-label={'Opções da mensagem de ' + message.name} title="Mais opções" aria-haspopup="menu"><Glyph name="more" size={18} /></button>
     {createPortal(<div className="message-options-popover" ref={menu} popover="auto" role="menu" aria-label="Opções da mensagem">{item('Responder', onReply)}{mine && message.canEdit && item('Editar', onEdit)}{mine && message.canDelete && item('Excluir mensagem', onDelete)}{!mine && item('Denunciar mensagem', onReport)}</div>, document.body)}
@@ -66,6 +70,12 @@ export function DirectChat({ conversation, visible, onBack }: { conversation: Co
   const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [gifOpen, setGifOpen] = useState(false);
+  const [sendingGif, setSendingGif] = useState(false);
+  // Mensagem original destacada ao clicar numa resposta.
+  const [highlighted, setHighlighted] = useState<number | null>(null);
+  const highlightTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(highlightTimer.current), []);
   const [viewer, setViewer] = useState<{ source: string; attachment: Attachment } | null>(null);
   const [reducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const cursor = useRef(0), hydrated = useRef(false), readUpTo = useRef(0), lastTyping = useRef(0);
@@ -145,6 +155,27 @@ export function DirectChat({ conversation, visible, onBack }: { conversation: Co
     const next = draft.slice(0, start) + emoji + draft.slice(end);
     setDraft(next); setEmojiOpen(false);
     requestAnimationFrame(() => { element?.focus(); element?.setSelectionRange(start + emoji.length, start + emoji.length); });
+  }
+  // Leva até a mensagem respondida e a destaca por alguns segundos.
+  function jumpTo(id: number) {
+    const target = document.getElementById('dm-message-' + id);
+    if (!target) { setError('A mensagem original está mais acima. Use "Carregar mensagens anteriores".'); return; }
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+    target.focus({ preventScroll: true });
+    setHighlighted(id); window.clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => setHighlighted(current => current === id ? null : current), 2600);
+  }
+  async function sendGif(gif: GifResult) {
+    if (sendingGif) return;
+    setSendingGif(true); setError('');
+    try {
+      const response = await api('/api/dm/conversations/' + conversation.id + '/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: gifMessage(gif.id), clientId: crypto.randomUUID(), attachmentIds: [], replyTo: replyTo?.id ?? null }) });
+      if (!response.ok) throw Error(await requestError(response, 'Não foi possível enviar o GIF.'));
+      const sent = await response.json() as DirectMessage;
+      setMessages(previous => merge(previous, [sent])); setReplyTo(null); atBottom.current = true; setGifOpen(false);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível enviar o GIF.'); }
+    finally { setSendingGif(false); }
   }
   async function send(event?: FormEvent) {
     event?.preventDefault();
@@ -227,14 +258,14 @@ export function DirectChat({ conversation, visible, onBack }: { conversation: Co
         const grouped = previous && previous.user_id === message.user_id && message.timestamp - previous.timestamp < 300000 && sameDay(previous.timestamp, message.timestamp) && !message.reply;
         return <Fragment key={message.id}>
           {(!previous || !sameDay(previous.timestamp, message.timestamp)) && <div className="cx-day" role="separator"><span>{dayLabel(message.timestamp)}</span></div>}
-          <article id={'dm-message-' + message.id} className={'public-message cx-message ' + (mine ? 'mine ' : '') + (grouped ? 'grouped' : '')}>
+          <article id={'dm-message-' + message.id} tabIndex={-1} className={'public-message cx-message ' + (mine ? 'mine ' : '') + (grouped ? 'grouped' : '') + (highlighted === message.id ? ' is-reply-target' : '')}>
             {grouped ? <span className="cx-message-gutter" aria-hidden="true" /> : <PersonAvatar person={mine ? { name: user.name, avatarUrl: ownAvatar } : peer} size="sm" showStatus={false} />}
             <div>
               <header className={grouped ? 'sr-only' : ''}><strong>{mine ? 'Você' : peer.name}</strong><time dateTime={new Date(message.timestamp).toISOString()}>{new Date(message.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</time></header>
               <div className="cx-message-tools"><MessageMenu message={message} mine={mine} onReply={() => { setReplyTo(message); textarea.current?.focus(); }} onEdit={() => setEditing({ id: message.id, text: message.text })} onDelete={() => void remove(message)} onReport={() => connections.report({ id: peer.id, name: peer.name }, message.id)} /></div>
-              {message.reply && <button type="button" className="reply-reference" onClick={() => document.getElementById('dm-message-' + message.reply?.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>{message.reply.deleted ? 'Mensagem excluída' : <><strong>{message.reply.user_id === user.id ? 'Você' : peer.name}</strong><span>{message.reply.text || 'Anexo'}</span></>}</button>}
+              {message.reply && <button type="button" className="reply-reference" disabled={message.reply.deleted} title={message.reply.deleted ? undefined : 'Ir para a mensagem original'} onClick={() => { if (message.reply && !message.reply.deleted) jumpTo(message.reply.id); }}>{message.reply.deleted ? 'Mensagem excluída' : <><strong>{message.reply.user_id === user.id ? 'Você' : peer.name}</strong><span>{gifId(message.reply.text || '') ? 'GIF do GIPHY' : message.reply.text || 'Anexo'}</span></>}</button>}
               {editing?.id === message.id ? <div className="cx-edit"><label className="sr-only" htmlFor={'edit-' + message.id}>Editar mensagem</label><textarea id={'edit-' + message.id} autoFocus value={editing.text} maxLength={2000} onChange={event => setEditing({ id: message.id, text: event.target.value })} onKeyDown={editorKey} /><div><button className="button subtle" onClick={() => setEditing(null)}>Cancelar</button><button className="button primary" onClick={() => void saveEdit()}>Salvar</button></div><small>Enter salva · Esc cancela</small></div>
-                : message.text && <p>{message.text}{message.edited_at && <small className="cx-edited" title={'Editada em ' + new Date(message.edited_at).toLocaleString('pt-BR')}> (editada)</small>}</p>}
+                : message.text && (gifId(message.text) ? <GiphyMessage id={gifId(message.text)!} reducedMotion={reducedMotion} /> : <><LinkedMessage text={message.text} mark={value => value} />{message.edited_at && <small className="cx-edited" title={'Editada em ' + new Date(message.edited_at).toLocaleString('pt-BR')}>(editada)</small>}</>)}
               {!!message.attachments?.length && <div className="message-media">{message.attachments.map(attachment => attachment.mime.startsWith('image/') ? <ImageAttachment key={attachment.id} attachment={attachment} author={mine ? user.name : peer.name} reducedMotion={reducedMotion} onOpen={(source, item) => setViewer({ source, attachment: item })} /> : <FileAttachment key={attachment.id} attachment={attachment} />)}</div>}
               {mine && message.id === lastMine?.id && peerRead >= message.id && <small className="cx-seen">Visto</small>}
             </div>
@@ -253,12 +284,14 @@ export function DirectChat({ conversation, visible, onBack }: { conversation: Co
           <input ref={fileInput} type="file" multiple hidden onChange={event => { addFiles(Array.from(event.target.files || [])); event.target.value = ''; }} />
           <button type="button" className="cx-round" disabled={sending || files.length >= 4} onClick={() => fileInput.current?.click()} aria-label="Anexar imagem ou arquivo" title="Anexar (até 100 MB)"><Glyph name="clip" size={19} /></button>
           <button type="button" className="cx-round" aria-expanded={emojiOpen} onClick={() => setEmojiOpen(!emojiOpen)} aria-label="Escolher emoji" title="Emojis"><Glyph name="smile" size={19} /></button>
+          <button type="button" className="cx-round cx-gif" disabled={sending || sendingGif} onClick={() => setGifOpen(true)} aria-label="Enviar GIF da biblioteca" title="GIFs" aria-haspopup="dialog"><span className="gif-button-badge" aria-hidden="true">GIF</span></button>
           <label className="sr-only" htmlFor={inputId}>Mensagem para {peer.name}</label>
           <textarea ref={textarea} id={inputId} rows={1} value={draft} maxLength={2000} disabled={sending} placeholder={'Mensagem para ' + peer.name} onPaste={event => { const pasted = Array.from(event.clipboardData.files); if (pasted.length) { event.preventDefault(); addFiles(pasted); } }} onChange={event => { setDraft(event.target.value); if (event.target.value) notifyTyping(); }} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
           <button className="cx-send" type="submit" disabled={sending || (!draft.trim() && !files.length)} aria-label="Enviar mensagem"><Glyph name="send" size={19} /></button>
         </form>
       </>}
       <p className="chat-sync" role="status">{sending ? progress : status}</p>
+      {gifOpen && <GifPicker busy={sendingGif} onPick={gif => void sendGif(gif)} onClose={() => { if (!sendingGif) setGifOpen(false); }} />}
       {error && <p className="error-message" role="alert">{error}</p>}
     </div>
     <dialog className="image-dialog" ref={dialog} onCancel={() => setViewer(null)} onClose={() => setViewer(null)} onClick={event => { if (event.target === event.currentTarget) setViewer(null); }} aria-label="Imagem ampliada">{viewer && <><button className="button subtle image-dialog-close" onClick={() => setViewer(null)}>Fechar imagem</button><img src={viewer.source} alt="Imagem ampliada" /></>}</dialog>

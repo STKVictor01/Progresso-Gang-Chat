@@ -230,7 +230,7 @@
 .pc-confirm h2, .pc-incoming h2 { margin: 6px 0 8px; font-size: 21px; }
 .pc-confirm p, .pc-incoming p { color: var(--muted); font-size: 14px; line-height: 1.5; }
 .pc-confirm > div:last-child { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.pc-share label:not(.cx-check) { display: grid; gap: 6px; margin-bottom: 12px; font-size: 13px; font-weight: 600; }
+.pc-share > label:not(.cx-check) { display: grid; gap: 6px; margin-bottom: 12px; font-size: 13px; font-weight: 600; }
 .pc-share select { min-height: 42px; }
 .pc-incoming { display: grid; justify-items: center; text-align: center; }
 .pc-incoming .eyebrow { color: var(--cx-gold); }

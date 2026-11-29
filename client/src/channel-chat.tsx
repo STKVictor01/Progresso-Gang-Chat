@@ -63,14 +63,15 @@ function FileAttachment({attachment}:{attachment:Attachment}) {
   const size=attachment.size >= MB ? (attachment.size/MB).toFixed(1)+' MB' : Math.max(1,Math.ceil(attachment.size/1024))+' KB';
   return <a className="file-attachment" href={attachment.url} download={filename} aria-label={'Baixar '+filename}><span className="file-attachment-icon" aria-hidden="true"><ClipIcon /></span><span><strong>{filename}</strong><small>{size} · Baixar arquivo</small></span><span aria-hidden="true">↓</span></a>;
 }
-function LinkedMessage({text,showCard,mark}:{text:string;showCard?:boolean;mark:(value:string)=>ReactNode}) {
+// Também usado nas conversas privadas.
+export function LinkedMessage({text,showCard,mark}:{text:string;showCard?:boolean;mark:(value:string)=>ReactNode}) {
   const links=useMemo(()=>messageLinks(text),[text]);
   return <><p>{links.map((link,index)=>{
     const before=text.slice(index ? links[index-1].end : 0,link.start);
     return <Fragment key={link.start}>{mark(before)}<a className="message-link" href={link.href} target="_blank" rel="noopener noreferrer" title={link.href}>{link.label}</a></Fragment>;
   })}{mark(text.slice(links.at(-1)?.end ?? 0))}</p>{showCard && links[0] && <LinkCard key={links[0].href} href={links[0].href}/>}</>;
 }
-function GiphyMessage({id,reducedMotion}:{id:string;reducedMotion:boolean}) {
+export function GiphyMessage({id,reducedMotion}:{id:string;reducedMotion:boolean}) {
   const [playing,setPlaying]=useState(!reducedMotion);
   return <div className="giphy-message">{playing ? <iframe src={'https://giphy.com/embed/'+id} title="GIF do GIPHY" loading="lazy" referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-popups" /> : <button className="button subtle" onClick={()=>setPlaying(true)}>Reproduzir GIF do GIPHY</button>}</div>;
 }

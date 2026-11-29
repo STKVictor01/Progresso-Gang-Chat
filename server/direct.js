@@ -1,5 +1,7 @@
 import { AccessToken } from 'livekit-server-sdk';
 import { createHash, randomUUID } from 'node:crypto';
+// GIFs são guardados como [[giphy:id]]; nas prévias aparecem como "GIF".
+const preview = text => /^\[\[giphy:[A-Za-z0-9]{1,64}\]\]$/.test(text) ? 'GIF' : text;
 
 // Conexões: amizades, mensagens diretas, chamadas privadas e eventos em tempo real.
 // As conversas privadas usam o canal "dm:<id>" na tabela de mensagens e só são acessíveis aos dois membros.
@@ -125,7 +127,7 @@ export async function installDirect(app, db, { serializeMessages, messageMedia, 
     return {
       id: row.id,
       user: peer ? publicProfile(peer, rel.friend === 'friends' ? presenceOf(peerId) : null) : { id: peerId, name: 'Conta removida', description: '', avatarUrl: null, status: null },
-      lastMessage: last ? { id: last.id, text: readText(last.text).text.slice(0, 120), mine: last.user_id === user.id, timestamp: last.timestamp, attachment: !last.text } : null,
+      lastMessage: last ? { id: last.id, text: preview(readText(last.text).text).slice(0, 120), mine: last.user_id === user.id, timestamp: last.timestamp, attachment: !last.text } : null,
       unread, muted: Boolean(row.muted),
       canMessage: Boolean(peer?.active) && permits(rel, settingsOf(peerId).messages),
       canCall: Boolean(peer?.active) && permits(rel, settingsOf(peerId).calls),
@@ -437,7 +439,7 @@ export async function installDirect(app, db, { serializeMessages, messageMedia, 
       throw error;
     }
     const peerMuted = Boolean((await db.prepare('SELECT muted FROM dm_members WHERE conversation_id=? AND user_id=?').get(conversation.id, conversation.peerId))?.muted);
-    emit(conversation.peerId, 'dm', { conversationId: conversation.id, messageId, from: { id: request.user.id, name: request.user.username }, preview: body ? body.slice(0, 90) : 'Enviou um anexo', muted: peerMuted });
+    emit(conversation.peerId, 'dm', { conversationId: conversation.id, messageId, from: { id: request.user.id, name: request.user.username }, preview: body ? preview(body).slice(0, 90) : 'Enviou um anexo', muted: peerMuted });
     emit(request.user.id, 'dm', { conversationId: conversation.id, messageId, from: { id: request.user.id, name: request.user.username }, mine: true });
     const sent = { id: messageId, name: request.user.username, text: body, timestamp, channel, user_id: request.user.id, reply_to_id: replyTo, edited_at: null };
     return reply.code(201).send(shape(await serializeMessages([sent], request.user), request.user)[0]);

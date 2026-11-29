@@ -202,3 +202,18 @@ test('eventos em tempo real chegam somente ao destinatário autenticado', async 
     controller.abort();
   } finally { await app.close(); }
 });
+
+test('GIF numa conversa privada aparece como "GIF" na lista de conversas', async () => {
+  const { app, member, as } = await community();
+  try {
+    const ana = await member('Ana'), bia = await member('Bia');
+    const A = as(ana), B = as(bia);
+    const id = (await A('POST', '/dm/conversations', { userId: bia.id })).json().conversation.id;
+    assert.equal((await A('POST', '/dm/conversations/' + id + '/messages', { clientId: randomUUID(), text: '[[giphy:abc123]]', attachmentIds: [] })).statusCode, 201);
+    const listed = (await B('GET', '/connections')).json();
+    const conversation = (listed.conversations ?? []).find(item => item.id === id);
+    assert.equal(conversation?.lastMessage?.text, 'GIF');
+    const messages = (await B('GET', '/dm/conversations/' + id + '/messages')).json().messages;
+    assert.equal(messages.at(-1).text, '[[giphy:abc123]]', 'a mensagem guarda o GIF para o chat exibir');
+  } finally { await app.close(); }
+});

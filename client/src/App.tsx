@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { RoomContext, useRoomContext, TrackToggle, DisconnectButton, MediaDeviceMenu, StartAudio, useParticipants, useConnectionState, useIsSpeaking, useLocalParticipant, useTracks } from '@livekit/components-react';
 import { ConnectionState, DisconnectReason, Room, RoomEvent, Track, VideoPreset } from 'livekit-client';
@@ -20,12 +20,13 @@ import { KeepScreenAwake } from './screen-awake';
 import { AudioOutputControl } from './audio-output';
 import { readShareQuality, sharePlan } from './screen-share-quality';
 import { ScreenShareQualityControl } from './screen-share-settings';
-import { ConnectionsProvider, useConnections } from './connections';
-import { ConnectionsView, DirectMessageNotifier } from './connections-view';
-import { PrivateCallProvider } from './private-call';
 import { playJoinSound, playLeaveSound } from './call-sounds';
 import { ActivityProvider, MentionNotifications, useActivity } from './mention-notifications';
 import { MemberGroups, ProfileEditor, PresenceProvider, usePresence } from './presence';
+import { ConnectionsBadge, ConnectionsProvider, ConnectionsView } from './connections';
+import { PrivateCallProvider } from './private-call';
+import type { CallControl } from './private-call';
+import { Glyph } from './glyphs';
 import { ProfileMiniCard } from './profile-card';
 
 type Session = { token: string; serverUrl: string };
@@ -85,8 +86,7 @@ function Member({ participant }: { participant: Participant }) {
 type VoiceId = string;
 type Navigation = {
   selectedText: string; selectText: (id:string)=>void;
-  name: string; view: 'text' | 'voice' | 'connections'; setView: (view: 'text' | 'voice' | 'connections') => void;
-  dmPeer: string | null; setDmPeer: (peerId: string | null) => void;
+  name: string; view: View; setView: (view: View) => void;
   selectedVoice: VoiceId; selectVoice: (id: VoiceId) => void; activeVoice: VoiceId | null;
   joinVoice: (id: VoiceId) => void; joining: boolean; audio: boolean; setAudio: (audio: boolean) => void;
   error: string; setError: (error: string) => void;
@@ -137,23 +137,12 @@ function VoiceWelcome({channel}: {channel: {id: string; name: string}}) {
 function ChannelBadge({mentioned,fresh}:{mentioned:number;fresh:boolean}) {
   return mentioned ? <span className="channel-badge mention-badge" aria-hidden="true">@</span> : fresh ? <span className="channel-badge unread-dot" aria-hidden="true" /> : null;
 }
-// Acesso à área de Conexões (amigos e conversas privadas).
-function ConnectionsEntry() {
-  const nav = useNavigation();
-  const {enabled, unreadTotal, requestCount} = useConnections();
-  if (!enabled) return null;
-  const total = unreadTotal + requestCount;
-  const active = nav.view === 'connections';
-  return <div className="channel-section connections-entry"><button className={'channel connections-channel' + (active ? ' active' : '')} aria-current={active ? 'page' : undefined} onClick={() => nav.setView('connections')} aria-label={'Conexões' + (total ? ', ' + total + ' novidades' : '')}>
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M16 4.5a3 3 0 0 1 0 6M17.5 14c1.9.5 3.1 2.1 3.5 5"/></svg>
-    <span>Conexões</span>{total > 0 && <span className="channel-badge is-mention connections-badge" aria-hidden="true">{total > 99 ? '99+' : total}</span>}
-  </button></div>;
-}
+type View = 'text' | 'voice' | 'connections';
 function Sidebar({open, close, manage}: {open: boolean; close: () => void; manage:(kind:'text'|'voice')=>void}) {
   const {voice:CHANNELS,text,site,user}=useAccount();
   const nav = useNavigation();
   const activity = useActivity();
-  return <aside id="community-sidebar" className={"sidebar community-sidebar " + (open ? "mobile-open" : "")} aria-label="Canais da comunidade"><div className="mobile-sidebar-header"><Brand /><button className="mobile-menu-close" onClick={close} aria-label="Fechar canais"><Icon name="close" /></button></div><div className="community-label">{site.tagline} <span className="tiny-star">★</span></div><nav className="channel-navigation" aria-label="Canais" onClick={event => { if ((event.target as HTMLElement).closest("button")) close(); }}><ConnectionsEntry />{sectionOrder(text,CHANNELS).map(kind => kind==='text' ? <div className="channel-section" key="text"><div className="sidebar-section-label">CONVERSA{user.role==='admin'&&<button className="channel-manage" type="button" aria-label="Criar ou gerenciar canais de texto" title="Criar ou gerenciar canais de texto" onClick={()=>manage('text')}>+</button>}</div>{text.map(channel=>{const current=nav.view === 'text' && nav.selectedText === channel.id;const fresh=!current && activity.unread(channel.id);const mentioned=current ? 0 : activity.mentions(channel.id);return <button key={channel.id} className={'channel text-channel ' + (current ? 'active' : '') + (fresh || mentioned ? ' has-unread' : '')} aria-current={current ? 'page' : undefined} aria-label={'#'+channel.name+(mentioned ? ', mencionaram você' : fresh ? ', mensagens novas' : '')} onClick={() => nav.selectText(channel.id)}><Icon name="chat" /><span className="channel-name">#{channel.name}</span><ChannelBadge mentioned={mentioned} fresh={fresh}/></button>;})}</div> : <div className="channel-section" key="voice"><div className="sidebar-section-label voice-label">CANAIS DE VOZ{user.role==='admin'&&<button className="channel-manage" type="button" aria-label="Criar ou gerenciar canais de voz" title="Criar ou gerenciar canais de voz" onClick={()=>manage('voice')}>+</button>}</div>{CHANNELS.map(channel => <VoiceChannel key={channel.id} channel={channel} />)}</div>)}</nav><div className="sidebar-bottom"><ProfileEditor status={nav.activeVoice ? 'Na call' : 'Online'} /><div className="network-state"><Icon name="shield" size={17} />Rede privada</div></div></aside>;
+  return <aside id="community-sidebar" className={"sidebar community-sidebar " + (open ? "mobile-open" : "")} aria-label="Canais da comunidade"><div className="mobile-sidebar-header"><Brand /><button className="mobile-menu-close" onClick={close} aria-label="Fechar canais"><Icon name="close" /></button></div><div className="community-label">{site.tagline} <span className="tiny-star">★</span></div><nav className="channel-navigation" aria-label="Canais" onClick={event => { if ((event.target as HTMLElement).closest("button")) close(); }}><button className={'channel connections-channel ' + (nav.view === 'connections' ? 'active' : '')} aria-current={nav.view === 'connections' ? 'page' : undefined} onClick={() => nav.setView('connections')} aria-label="Conexões: amigos e conversas privadas" title="Conexões"><Glyph name="link2" /><span>Conexões<small>Amigos e conversas privadas</small></span><ConnectionsBadge /></button>{sectionOrder(text,CHANNELS).map(kind => kind==='text' ? <div className="channel-section" key="text"><div className="sidebar-section-label">CONVERSA{user.role==='admin'&&<button className="channel-manage" type="button" aria-label="Criar ou gerenciar canais de texto" title="Criar ou gerenciar canais de texto" onClick={()=>manage('text')}>+</button>}</div>{text.map(channel=>{const current=nav.view === 'text' && nav.selectedText === channel.id;const fresh=!current && activity.unread(channel.id);const mentioned=current ? 0 : activity.mentions(channel.id);return <button key={channel.id} className={'channel text-channel ' + (current ? 'active' : '') + (fresh || mentioned ? ' has-unread' : '')} aria-current={current ? 'page' : undefined} aria-label={'#'+channel.name+(mentioned ? ', mencionaram você' : fresh ? ', mensagens novas' : '')} onClick={() => nav.selectText(channel.id)}><Icon name="chat" /><span className="channel-name">#{channel.name}</span><ChannelBadge mentioned={mentioned} fresh={fresh}/></button>;})}</div> : <div className="channel-section" key="voice"><div className="sidebar-section-label voice-label">CANAIS DE VOZ{user.role==='admin'&&<button className="channel-manage" type="button" aria-label="Criar ou gerenciar canais de voz" title="Criar ou gerenciar canais de voz" onClick={()=>manage('voice')}>+</button>}</div>{CHANNELS.map(channel => <VoiceChannel key={channel.id} channel={channel} />)}</div>)}</nav><div className="sidebar-bottom"><ProfileEditor status={nav.activeVoice ? 'Na call' : 'Online'} /><div className="network-state"><Icon name="shield" size={17} />Rede privada</div></div></aside>;
 }
 // Painel direito: quem está na call e quem está online.
 function MembersPanel({open, close}: {open: boolean; close: () => void}) {
@@ -190,10 +179,9 @@ function PageHeader({openMenu, menuOpen, openMembers, membersOpen}: {openMenu: (
   const activity = useActivity();
   // Bolinha no botão do menu (celular) quando há novidade em outra conversa.
   const viewing = nav.view==='text' ? nav.selectedText : nav.callChatOpen && nav.activeVoice ? 'voice:'+nav.activeVoice : '';
-  const {unreadTotal, requestCount} = useConnections();
-  const somethingNew = (nav.view !== 'connections' && unreadTotal + requestCount > 0) || [...text.map(item=>item.id),...CHANNELS.map(item=>'voice:'+item.id)].some(id=>id!==viewing && (activity.unread(id) || activity.mentions(id)>0));
+  const somethingNew = [...text.map(item=>item.id),...CHANNELS.map(item=>'voice:'+item.id)].some(id=>id!==viewing && (activity.unread(id) || activity.mentions(id)>0));
   const channel = CHANNELS.find(c => c.id === nav.selectedVoice);
-  return <header className="page-header"><button className="mobile-menu-button" onClick={openMenu} aria-label={somethingNew ? 'Abrir canais, há mensagens novas' : 'Abrir canais'} aria-controls="community-sidebar" aria-expanded={menuOpen}><Icon name="menu" />{somethingNew && <span className="menu-unread-dot" aria-hidden="true" />}</button><div className="header-brand"><Brand />{site.tagline && <span className="header-tagline" title={site.tagline}>{site.tagline}</span>}</div>{nav.view === 'connections' ? <div className="channel-heading"><Icon name="chat" size={23} /><div><strong>Conexões</strong><span>Amigos, conversas e chamadas privadas.</span></div></div> : <div className="channel-heading"><Icon name={nav.view === 'text' ? 'chat' : voiceChannels?.[nav.selectedVoice]?.length ? 'voice' : 'voiceQuiet'} size={23} /><div><strong>{nav.view === 'text' ? '#'+text.find(c=>c.id===nav.selectedText)?.name : channel?.name}</strong><span>{nav.view === 'text' ? 'O papo continua. Com ou sem microfone.' : channel?.hint}</span></div></div>}<div className="header-actions"><InviteButton /><button className="members-toggle" onClick={openMembers} aria-label={'Ver membros, '+people.length+' online'} title="Membros" aria-controls="members-panel" aria-expanded={membersOpen}><Icon name="users" /><span aria-hidden="true">{people.length}</span></button><ProfileEditor variant="avatar" /></div></header>;
+  return <header className="page-header"><button className="mobile-menu-button" onClick={openMenu} aria-label={somethingNew ? 'Abrir canais, há mensagens novas' : 'Abrir canais'} aria-controls="community-sidebar" aria-expanded={menuOpen}><Icon name="menu" />{somethingNew && <span className="menu-unread-dot" aria-hidden="true" />}</button><div className="header-brand"><Brand />{site.tagline && <span className="header-tagline" title={site.tagline}>{site.tagline}</span>}</div><div className="channel-heading">{nav.view === 'connections' ? <Glyph name="link2" size={23} /> : <Icon name={nav.view === 'text' ? 'chat' : voiceChannels?.[nav.selectedVoice]?.length ? 'voice' : 'voiceQuiet'} size={23} />}<div><strong>{nav.view === 'connections' ? 'Conexões' : nav.view === 'text' ? '#'+text.find(c=>c.id===nav.selectedText)?.name : channel?.name}</strong><span>{nav.view === 'connections' ? 'Seu espaço privado, fora dos canais.' : nav.view === 'text' ? 'O papo continua. Com ou sem microfone.' : channel?.hint}</span></div></div><div className="header-actions"><InviteButton /><button className="members-toggle" onClick={openMembers} aria-label={'Ver membros, '+people.length+' online'} title="Membros" aria-controls="members-panel" aria-expanded={membersOpen}><Icon name="users" /><span aria-hidden="true">{people.length}</span></button><ProfileEditor variant="avatar" /></div></header>;
 }
 
 function PublicChat() { const {name,view,selectedText}=useNavigation(); const {text}=useAccount(); return <ChannelChat key={selectedText} name={name} channel={selectedText} title={'#'+text.find(c=>c.id===selectedText)?.name} visible={view==='text'} />; }
@@ -292,7 +280,7 @@ function Community() {
   const closeMenu = () => { if (menuOpen) setMenuOpen(false); };
   const closeMembers = () => { if (membersOpen) setMembersOpen(false); };
   const channel = CHANNELS.find(c=>c.id===nav.selectedVoice)!;
-  return <div className="app-shell room-shell community-shell"><MentionNotifications onOpen={channel=>{if(channel.startsWith("voice:")){const id=channel.slice(6);nav.selectVoice(id);if(nav.activeVoice===id)nav.setCallChatOpen(true);}else nav.selectText(channel);}} /><PageHeader openMenu={() => { setMembersOpen(false); setMenuOpen(true); }} menuOpen={menuOpen} openMembers={() => { setMenuOpen(false); setMembersOpen(true); }} membersOpen={membersOpen} /><Sidebar open={menuOpen} close={closeMenu} manage={kind=>{closeMenu();setChannelAdmin(kind);}} />{drawerOpen && <button className={'mobile-menu-backdrop' + (membersOpen ? ' for-members' : '')} aria-label={menuOpen ? 'Fechar canais' : 'Fechar membros'} onClick={menuOpen ? closeMenu : closeMembers} />}<main className="main-panel" id="principal">{nav.error && <div className="room-error" role="alert">{nav.error}<button className="icon-button" onClick={()=>nav.setError('')} aria-label="Fechar aviso"><Icon name="close" /></button></div>}<PublicChat />{nav.view === 'connections' && <ConnectionsView peerId={nav.dmPeer} setPeer={nav.setDmPeer} visible />}<DirectMessageNotifier openPeer={nav.view === 'connections' ? nav.dmPeer : null} /><CallSounds /><section className="voice-view" hidden={nav.view !== 'voice'} aria-label={'Canal de voz '+channel.name}><span className="sr-only" role="status">{nav.joining ? 'Entrando na call…' : state===ConnectionState.Reconnecting || state===ConnectionState.SignalReconnecting ? 'Reconectando…' : ''}</span>{nav.activeVoice===channel.id ? <div className={"voice-content-row " + (nav.callChatOpen ? "call-chat-open" : "")}><MediaFocusStage channel={nav.activeVoice} /><aside className="call-chat-side" hidden={!nav.callChatOpen}><ChannelChat key={nav.activeVoice} name={nav.name} channel={"voice:"+nav.activeVoice} title={channel.name} compact visible={nav.callChatOpen && nav.view === "voice"} onClose={() => nav.setCallChatOpen(false)} /></aside></div> : <VoiceWelcome channel={channel} />}</section>{nav.activeVoice && <div className="voice-dock"><div className="voice-dock-row"><div className="voice-dock-label"><span className={'voice-dock-status' + (state===ConnectionState.Connected ? ' connected' : '')}><Icon name="voice" size={16} /><span><strong>{state===ConnectionState.Connected ? 'Conectado à call' : 'Reconectando…'}</strong><small>{CHANNELS.find(c=>c.id===nav.activeVoice)?.name}</small></span></span></div><div className="voice-dock-controls"><VoiceControls /></div><LeaveCallButton /></div></div>}<StartAudio label="Ativar áudio da sala" /><PersonalAudioRenderer /></main><MembersPanel open={membersOpen} close={closeMembers} />{channelAdmin&&<AdminPanel initialTab="channels" initialKind={channelAdmin} onClose={()=>setChannelAdmin(null)}/>}</div>;
+  return <div className="app-shell room-shell community-shell"><MentionNotifications onOpen={channel=>{if(channel.startsWith("voice:")){const id=channel.slice(6);nav.selectVoice(id);if(nav.activeVoice===id)nav.setCallChatOpen(true);}else nav.selectText(channel);}} /><PageHeader openMenu={() => { setMembersOpen(false); setMenuOpen(true); }} menuOpen={menuOpen} openMembers={() => { setMenuOpen(false); setMembersOpen(true); }} membersOpen={membersOpen} /><Sidebar open={menuOpen} close={closeMenu} manage={kind=>{closeMenu();setChannelAdmin(kind);}} />{drawerOpen && <button className={'mobile-menu-backdrop' + (membersOpen ? ' for-members' : '')} aria-label={menuOpen ? 'Fechar canais' : 'Fechar membros'} onClick={menuOpen ? closeMenu : closeMembers} />}<main className="main-panel" id="principal">{nav.error && <div className="room-error" role="alert">{nav.error}<button className="icon-button" onClick={()=>nav.setError('')} aria-label="Fechar aviso"><Icon name="close" /></button></div>}<PublicChat /><ConnectionsView visible={nav.view === 'connections'} /><CallSounds /><section className="voice-view" hidden={nav.view !== 'voice'} aria-label={'Canal de voz '+channel.name}><span className="sr-only" role="status">{nav.joining ? 'Entrando na call…' : state===ConnectionState.Reconnecting || state===ConnectionState.SignalReconnecting ? 'Reconectando…' : ''}</span>{nav.activeVoice===channel.id ? <div className={"voice-content-row " + (nav.callChatOpen ? "call-chat-open" : "")}><MediaFocusStage channel={nav.activeVoice} /><aside className="call-chat-side" hidden={!nav.callChatOpen}><ChannelChat key={nav.activeVoice} name={nav.name} channel={"voice:"+nav.activeVoice} title={channel.name} compact visible={nav.callChatOpen && nav.view === "voice"} onClose={() => nav.setCallChatOpen(false)} /></aside></div> : <VoiceWelcome channel={channel} />}</section>{nav.activeVoice && <div className="voice-dock"><div className="voice-dock-row"><div className="voice-dock-label"><span className={'voice-dock-status' + (state===ConnectionState.Connected ? ' connected' : '')}><Icon name="voice" size={16} /><span><strong>{state===ConnectionState.Connected ? 'Conectado à call' : 'Reconectando…'}</strong><small>{CHANNELS.find(c=>c.id===nav.activeVoice)?.name}</small></span></span></div><div className="voice-dock-controls"><VoiceControls /></div><LeaveCallButton /></div></div>}<StartAudio label="Ativar áudio da sala" /><PersonalAudioRenderer /></main><MembersPanel open={membersOpen} close={closeMembers} />{channelAdmin&&<AdminPanel initialTab="channels" initialKind={channelAdmin} onClose={()=>setChannelAdmin(null)}/>}</div>;
 }
 export default function App() { return <AccountGate><AuthenticatedApp /></AccountGate>; }
 function AuthenticatedApp() {
@@ -300,16 +288,8 @@ function AuthenticatedApp() {
   const name=user.name;
   const [selectedText,setSelectedText]=useState('general');
   const [room] = useState(() => new Room({ adaptiveStream: true, dynacast: true, audioCaptureDefaults: microphoneOptions() }));
-  const [view, setView] = useState<'text' | 'voice' | 'connections'>('text');
-  const [dmPeer, setDmPeer] = useState<string | null>(null);
-  // Chamada privada em andamento: o canal de voz pede confirmação antes de tirá-la do ar.
-  const privateCall = useRef<{ active:boolean; end:() => Promise<void> }>({ active:false, end:async () => {} });
-  const registerPrivateCall = useCallback((guard:{ active:boolean; end:() => Promise<void> }) => { privateCall.current = guard; }, []);
-  useEffect(() => {
-    const open = (event:Event) => { const peer = (event as CustomEvent<{peerId:string|null}>).detail?.peerId ?? null; setView('connections'); setDmPeer(peer); };
-    window.addEventListener('pg-open-connections', open);
-    return () => window.removeEventListener('pg-open-connections', open);
-  }, []);
+  const [view, setView] = useState<View>('text');
+  const privateCall = useRef<CallControl | null>(null);
   const [callChatOpen, setCallChatOpen] = useState(false);
   const [selectedVoice, setSelectedVoice] = useState<VoiceId>('geral');
   const [activeVoice, setActiveVoice] = useState<VoiceId | null>(null);
@@ -324,7 +304,11 @@ function AuthenticatedApp() {
   }, [room]);
   async function joinVoice(id: VoiceId) {
     if (switching.current || activeVoice===id) return;
-    if (privateCall.current.active) { if (!window.confirm('Você está em uma chamada privada. Encerrar a chamada para entrar no canal de voz?')) return; await privateCall.current.end(); }
+    // Entrar em um canal de voz encerra a chamada privada, com confirmação.
+    if (privateCall.current?.active) {
+      if (!window.confirm('Você está em uma chamada privada. Encerrar a chamada e entrar no canal de voz?')) return;
+      await privateCall.current.end();
+    }
     switching.current=true; setJoining(true); setError(''); setView('voice'); setSelectedVoice(id);
     const enableAudio = activeVoice ? room.localParticipant.isMicrophoneEnabled : audio;
     try {
@@ -340,9 +324,9 @@ function AuthenticatedApp() {
     finally { switching.current=false; setJoining(false); }
   }
   function selectVoice(id:VoiceId) { setSelectedVoice(id); setView('voice'); }
-  const leaveVoice = useCallback(async () => { await room.disconnect(); setActiveVoice(null); }, [room]);
   const currentText=text.some(channel=>channel.id===selectedText)?selectedText:text[0]?.id || 'general';
   const currentVoice=voice.some(channel=>channel.id===selectedVoice)?selectedVoice:voice[0]?.id || 'geral';
-  const navigation:Navigation={selectedText:currentText,selectText:id=>{setSelectedText(id);setView('text');},name,view,setView,dmPeer,setDmPeer,selectedVoice:currentVoice,selectVoice,activeVoice,joinVoice:id=>void joinVoice(id),joining,audio,setAudio,error,setError,callChatOpen,setCallChatOpen};
-  return <div data-lk-theme="default" className="progresso-app"><RoomContext.Provider value={room}><div className="live-room lk-room-container"><CallPreferencesProvider><NavigationContext.Provider value={navigation}><ConnectionsProvider><PresenceProvider><PrivateCallProvider voiceChannelName={activeVoice ? voice.find(channel=>channel.id===activeVoice)?.name ?? 'atual' : null} leaveVoice={leaveVoice} registerGuard={registerPrivateCall}><ActivityProvider><Community /></ActivityProvider></PrivateCallProvider></PresenceProvider></ConnectionsProvider></NavigationContext.Provider></CallPreferencesProvider></div></RoomContext.Provider></div>;
+  const navigation:Navigation={selectedText:currentText,selectText:id=>{setSelectedText(id);setView('text');},name,view,setView,selectedVoice:currentVoice,selectVoice,activeVoice,joinVoice:id=>void joinVoice(id),joining,audio,setAudio,error,setError,callChatOpen,setCallChatOpen};
+  const voiceBridge={active:Boolean(activeVoice),name:voice.find(channel=>channel.id===activeVoice)?.name || '',leave:async()=>{await room.disconnect();setActiveVoice(null);}};
+  return <div data-lk-theme="default" className="progresso-app"><RoomContext.Provider value={room}><div className="live-room lk-room-container"><CallPreferencesProvider><NavigationContext.Provider value={navigation}><ConnectionsProvider onShow={()=>setView('connections')} visible={view==='connections'}><PresenceProvider><PrivateCallProvider voice={voiceBridge} controlRef={privateCall}><ActivityProvider><Community /></ActivityProvider></PrivateCallProvider></PresenceProvider></ConnectionsProvider></NavigationContext.Provider></CallPreferencesProvider></div></RoomContext.Provider></div>;
 }

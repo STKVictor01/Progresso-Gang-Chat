@@ -16,6 +16,18 @@ Chat criado para reunir amigos em uma comunidade privada, com identidade visual 
 - Contas com senha (Argon2id), convites de uso unico, administradores e painel para editar site e canais.
 - Interface em portugues, adaptada para computador e celular.
 - Acesso privado com Tailscale e atalho de abertura no Windows.
+- **Conexões**: amizades (por nome de usuário, identificador ou perfil), solicitações, bloqueio, denúncia e status (disponível, ausente, ocupado, invisível).
+- Mensagens diretas em tempo real, com anexos, emojis, respostas, edição, exclusão, indicador de digitação, "visto" e conversas silenciáveis.
+- Chamadas privadas de voz e vídeo com janela flutuante, compartilhamento de tela (tela, janela ou aba, com áudio quando o navegador permite) e reconexão.
+
+### Conexões e privacidade
+
+- As conversas privadas usam o canal interno `dm:<id>`; as rotas dos canais, as mensagens fixadas e as permissões de administrador não as alcançam. Anexos privados só são entregues aos dois participantes.
+- As chamadas usam salas LiveKit exclusivas (`dm-call-*`). Só os dois participantes recebem acesso, e a sala é apagada ao encerrar. Nada é gravado.
+- Cada pessoa escolhe quem pode enviar solicitações, mensagens e chamadas. Denúncias chegam ao painel de administração somente com o que quem denunciou decidiu enviar.
+- Eventos em tempo real usam `GET /api/events` (SSE). Se o canal cair, o site volta a sincronizar por consulta periódica.
+- No PostgreSQL, a migração `supabase/migrations/20261129120000_private_connections.sql` é necessária. Sem ela, o restante do chat funciona e as Conexões mostram um aviso.
+- Notificações do sistema exigem permissão do navegador. No iPhone, só funcionam com o site adicionado à Tela de Início (iOS 16.4+). O compartilhamento de tela não é oferecido pelos navegadores de celular.
 
 ## Estrutura
 

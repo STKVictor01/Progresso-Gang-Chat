@@ -2,13 +2,13 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { api, jsonApi } from './api';
 import { AdminPanel, PasswordPanel, SettingsPanel, useAccount } from './accounts';
+import { ProfileActions } from './profile-actions';
 import { normalizeHexColor, readableNameColor } from './chat-format';
 import { bannerPalette, ProfileAvatar, ProfileCard, ProfileMiniCard } from './profile-card';
 import type { ProfileData } from './profile-card';
 import { AppearanceColors, BannerControls, prepareBanner } from './profile-appearance-editor';
 import { EntrySoundEditor } from './entry-sound';
 import { MenuButton } from './menu';
-import { PrivacySettings, ProfileConnectionActions } from './connections';
 
 const EDIT_PROFILE_EVENT = 'pg-edit-profile';
 import { groupMembers } from './member-groups';
@@ -17,7 +17,8 @@ import type { BannerCrop, ProfilePalette } from './profile-appearance';
 
 const COLOR_SUGGESTIONS = ['#ff8b7f','#e6c48b','#f5d76e','#8fd694','#6ed3cf','#7fb2ff','#b79cff','#ff9ad5'];
 
-type OnlineUser = ProfileData;
+type OnlineUser = ProfileData & {presence?:'online'|'away'|'busy'};
+const IDLE_AFTER = 5 * 60 * 1000;
 
 export type NowPlaying = {title:string;artist:string;cover?:string};
 type PresenceState = { music:Record<string,NowPlaying>; people:OnlineUser[]; profiles:OnlineUser[]; voiceChannels:Record<string,string[]> | null; refresh:()=>Promise<void>; showProfile:(id:string)=>void; nameColors:boolean; statuses:boolean; appearance:boolean };
@@ -41,9 +42,6 @@ function OwnDescription({profile,onSaved}:{profile:OnlineUser;onSaved:()=>Promis
   }
   return <form className="own-description" onSubmit={save}><label>Sua descrição<textarea maxLength={200} value={text} onChange={event => setText(event.target.value)} placeholder="Conta um pouco sobre você" disabled={saving}/></label><div className="own-description-actions"><small>{text.length}/200</small><button className="button primary" disabled={saving || text === profile.description}>{saving ? 'Salvando…' : 'Salvar descrição'}</button></div>{message && <p role="status">{message}</p>}</form>;
 }
-// Desde quando a aba está escondida (para o status "ausente" automático).
-let hiddenSince = typeof document !== 'undefined' && document.hidden ? Date.now() : 0;
-if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { hiddenSince = document.hidden ? Date.now() : 0; });
 export function PresenceProvider({children}:{children:ReactNode}) {
   const {user} = useAccount();
   const [people,setPeople] = useState<OnlineUser[]>([]);
@@ -54,11 +52,20 @@ export function PresenceProvider({children}:{children:ReactNode}) {
   const [voiceChannels,setVoiceChannels] = useState<Record<string,string[]> | null>(null);
   const [music,setMusic] = useState<Record<string,NowPlaying>>({});
   const [selected,setSelected] = useState<string | null>(null);
+  const lastActivity = useRef(0);
   async function refresh() {
-    // Aba em segundo plano há mais de 5 minutos: aparece como ausente para os amigos.
-    const data = await jsonApi('/api/presence' + (hiddenSince && Date.now() - hiddenSince > 300000 ? '?idle=1' : ''));
+    // Sem interação por alguns minutos, o status aparece como ausente para os amigos.
+    const idle = lastActivity.current && Date.now() - lastActivity.current > IDLE_AFTER;
+    const data = await jsonApi('/api/presence' + (idle ? '?idle=1' : ''));
     setPeople(data.users); setProfiles(data.profiles ?? data.users); setNameColors(data.nameColors === true); setStatuses(data.statuses === true); setAppearance(data.appearance === true);
   }
+  useEffect(() => {
+    lastActivity.current = Date.now();
+    const active = () => { const wasIdle = Date.now() - lastActivity.current > IDLE_AFTER; lastActivity.current = Date.now(); if (wasIdle) void refresh().catch(() => {}); };
+    const events = ['pointerdown','keydown','visibilitychange'] as const;
+    for (const name of events) window.addEventListener(name, active);
+    return () => { for (const name of events) window.removeEventListener(name, active); };
+  }, []);
   useEffect(() => {
     const initial = setTimeout(() => void refresh().catch(() => {}), 0);
     const timer = setInterval(() => void refresh().catch(() => {}), 15000);
@@ -89,10 +96,10 @@ export function PresenceProvider({children}:{children:ReactNode}) {
     {profile && <dialog className="admin-dialog profile-dialog" ref={element=>{if(element&&!element.open)element.showModal();}}
       onCancel={event=>{if(event.target===event.currentTarget)setSelected(null);}} onClose={event=>{if(event.target===event.currentTarget)setSelected(null);}} aria-labelledby="profile-dialog-name">
       <ProfileCard profile={profile} headingId="profile-dialog-name" actions={<>
-        {profile.id===user.id ? <ProfileEditor variant="button"/> : <ProfileConnectionActions userId={profile.id} onNavigate={()=>setSelected(null)}/>}
+        {profile.id===user.id && <ProfileEditor variant="button"/>}
         <button className="button subtle profile-close" onClick={()=>setSelected(null)} aria-label="Fechar perfil">×</button>
       </>}>
-        {profile.id===user.id ? <OwnDescription key={profile.description} profile={profile} onSaved={refresh} /> : undefined}
+        {profile.id===user.id ? <OwnDescription key={profile.description} profile={profile} onSaved={refresh} /> : <><p className={profile.description ? undefined : 'profile-card-empty'}>{profile.description || 'Sem descrição ainda.'}</p><ProfileActions key={profile.id} userId={profile.id} name={profile.name} onDone={()=>setSelected(null)} /></>}
       </ProfileCard>
     </dialog>}
   </PresenceContext.Provider>;
@@ -244,7 +251,7 @@ export function ProfileEditor({status,variant='card'}:{status?:string;variant?:'
   const previewProfile:ProfileData = {...(own ?? {id:user.id,description:''}), name:shown.name, avatarUrl:shown.avatarUrl, nameColor:chosenColor && !colorProblem ? chosenColor : null, status:statusText.trim(), description, bannerUrl:shownBanner, bannerCrop:crop, appearanceMode:mode, customColors:custom ? paletteToTriple(custom) : null, autoPalette:bannerFile || removeBanner ? null : own?.autoPalette ?? null};
   const autoStatus = !shownBanner ? 'none' : bannerFile ? newPalette?.palette===undefined ? 'loading' : newPalette.palette ? 'ready' : 'failed' : 'ready';
   const accountPanels = <>
-    {panel==='settings' && <SettingsPanel onClose={() => setPanel(null)} onPassword={() => setPanel('password')} onAdmin={() => setPanel('admin')} extra={<PrivacySettings/>}/>}
+    {panel==='settings' && <SettingsPanel onClose={() => setPanel(null)} onPassword={() => setPanel('password')} onAdmin={() => setPanel('admin')}/>}
     {panel==='password' && <PasswordPanel onClose={() => setPanel(null)}/>}
     {panel==='admin' && <AdminPanel initialTab={adminTab} onClose={() => setPanel(null)}/>}
   </>;

@@ -11,9 +11,9 @@ import { installAccounts } from './accounts.js';
 import { normalizeSoundboardWav, validSoundboardWav } from './soundboard-audio.js';
 import { createActivityLog } from './activity-log.js';
 import { installMusic } from './music.js';
+import { installDirect } from './direct.js';
 import { createMediaCache } from './media-cache.js';
 import { createPinStore, MAX_PINS_PER_CHANNEL } from './pins.js';
-import { installConnections, isDm } from './connections.js';
 
 export const VOICE_CHANNELS = [{ id: 'geral', name: 'Geral' }, { id: 'jogatina', name: 'Jogatina' }];
 export const MESSAGE_CHANNELS = ['general', 'voice:geral', 'voice:jogatina'];
@@ -69,7 +69,7 @@ function readText(text) {
   return {text:text.startsWith(literalPrefix) ? text.slice(literalPrefix.length) : text};
 }
 
-export async function createApp({ dbPath, databaseUrl, certificatePath, schema, apiKey, apiSecret, serverUrl, internalServerUrl = serverUrl, logger = true, activityLogPath, pinsPath, maxMediaStorageBytes = 512 * 1024 * 1024, ownerSetupToken, ownerSetupExpiresAt, secureCookies = true, allowedOrigins = ['http://localhost:5173', 'https://' + new URL(serverUrl).hostname], trustProxy = false, requireExistingOwner = false, musicMaxRooms = Infinity, authProvider, onOwnerReady, startupCleanup = true, gifApiKey, roomService = new RoomServiceClient(internalServerUrl.replace(/^ws/, 'http'), apiKey, apiSecret, { requestTimeout: 3 }) }) {
+export async function createApp({ dbPath, databaseUrl, certificatePath, schema, apiKey, apiSecret, serverUrl, internalServerUrl = serverUrl, logger = true, activityLogPath, pinsPath, maxMediaStorageBytes = 512 * 1024 * 1024, ownerSetupToken, ownerSetupExpiresAt, secureCookies = true, allowedOrigins = ['http://localhost:5173', 'https://' + new URL(serverUrl).hostname], trustProxy = false, requireExistingOwner = false, musicMaxRooms = Infinity, authProvider, onOwnerReady, startupCleanup = true, ringTimeoutMs, gifApiKey, roomService = new RoomServiceClient(internalServerUrl.replace(/^ws/, 'http'), apiKey, apiSecret, { requestTimeout: 3 }) }) {
   if (!databaseUrl && dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
   const db = databaseUrl ? postgresDatabase(databaseUrl,certificatePath,schema) : sqliteDatabase(dbPath);
   if(requireExistingOwner) {
@@ -112,8 +112,7 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
     const replyIds=[...new Set(messages.map(message=>message.reply_to_id).filter(id=>id!=null))];
     const replies=replyIds.length?await db.prepare(`SELECT id,name,text,user_id,deleted_at FROM messages WHERE id IN (${replyIds.map(()=>'?').join(',')})`).all(...replyIds):[];
     const byId=new Map(replies.map(reply=>[reply.id,reply]));
-    const edited=edits?new Map((await db.prepare(`SELECT id,edited_at FROM messages WHERE id IN (${placeholders}) AND edited_at IS NOT NULL`).all(...ids)).map(row=>[row.id,Number(row.edited_at)])):new Map();
-    return messages.map(message=>{const reply=byId.get(message.reply_to_id);return {...message,...readText(message.text),editedAt:edited.get(message.id)??null,canEdit:edits&&message.user_id===user.id,reply:reply?(reply.deleted_at?{id:reply.id,deleted:true}:{id:reply.id,name:reply.name,text:readText(reply.text).text,user_id:reply.user_id,deleted:false}):null,canDelete:(user.role==='admin'&&!isDm(message.channel))||message.user_id===user.id,attachments:grouped.get(message.id)||[]};});
+    return messages.map(message=>{const reply=byId.get(message.reply_to_id);return {...message,...readText(message.text),reply:reply?(reply.deleted_at?{id:reply.id,deleted:true}:{id:reply.id,name:reply.name,text:readText(reply.text).text,user_id:reply.user_id,deleted:false}):null,canDelete:user.role==='admin'||message.user_id===user.id,attachments:grouped.get(message.id)||[]};});
   }
   const cleanAbandoned = async () => (await db.prepare(`DELETE FROM attachments WHERE created_at < ? AND id NOT IN (SELECT attachment_id FROM message_attachments) AND id NOT IN (SELECT avatar_id FROM profiles WHERE avatar_id IS NOT NULL)${appearance ? ' AND id NOT IN (SELECT banner_id FROM profiles WHERE banner_id IS NOT NULL)' : ''}`).run(Date.now()-86400000));
   const app = Fastify({ logger, bodyLimit: 16384, trustProxy });
@@ -146,19 +145,18 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
   if (!profileColumns.includes('appearance_mode')) await db.exec("ALTER TABLE profiles ADD COLUMN appearance_mode TEXT NOT NULL DEFAULT 'auto' CHECK(appearance_mode IN ('auto','custom'))");
   if (!profileColumns.includes('custom_colors')) await db.exec('ALTER TABLE profiles ADD COLUMN custom_colors TEXT');
   if (!profileColumns.includes('auto_palette')) await db.exec('ALTER TABLE profiles ADD COLUMN auto_palette TEXT');
-  if (!columns.some(c=>c.name==='edited_at')) await db.exec('ALTER TABLE messages ADD COLUMN edited_at INTEGER');
   }
   // No PostgreSQL as colunas vêm da migração; até ela ser aplicada, a cor do nick e o status ficam desativados.
   const profileColumn = async name => db.kind==='sqlite' || Boolean(await db.prepare("SELECT 1 AS ok FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='profiles' AND column_name=?").get(name));
   const nameColors = await profileColumn('name_color'), statuses = await profileColumn('status_text');
   // Banner e cores do perfil, e as insígnias (como Membro Fundador), também dependem da migração.
   const appearance = (await Promise.all(['banner_id','banner_crop','appearance_mode','custom_colors','auto_palette'].map(profileColumn))).every(Boolean);
-  // Edição de mensagens: a coluna edited_at vem da migração das Conexões no PostgreSQL.
-  const edits = db.kind==='sqlite' || Boolean(await db.prepare("SELECT 1 AS ok FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='messages' AND column_name='edited_at'").get());
   const badges = db.kind==='sqlite' || Boolean(await db.prepare("SELECT 1 AS ok FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='user_badges'").get());
+  const online = new Map();
+  const direct = await installDirect(app, db, {serializeMessages, messageMedia, storeText, readText, roomService, apiKey, apiSecret, serverUrl, online, recordEvent:activity.record, ...(ringTimeoutMs?{ringTimeoutMs}:{})});
   if (startupCleanup) await cleanAbandoned();
   // The launcher compares this version to restart a backend left running from before an update.
-  app.get('/health', async () => ({ status:'online', application:'progresso-gang-chat', version:HEALTH_VERSION, features:['accounts'], database:db.kind, pid:process.pid }));
+  app.get('/health', async () => ({ status:'online', application:'progresso-gang-chat', version:HEALTH_VERSION, features:direct.enabled?['accounts','connections']:['accounts'], database:db.kind, pid:process.pid }));
   app.get('/ready', async (_request,reply) => {try {await db.prepare('SELECT 1 AS ok').get();return {ready:true};} catch {return reply.code(503).send({ready:false});}});
   app.get('/admin/logs',async()=>({events:activity.list()}));
   const entrySoundChannel='__voice_entry__';
@@ -233,7 +231,7 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
     const buffer=request.body;
     if(typeof id!=='string'||!UUID.test(id)||!Buffer.isBuffer(buffer)||!buffer.length) return reply.code(400).send({error:'Selecione uma imagem ou GIF válido.'});
     const uploadChannel=request.headers['x-upload-channel'];
-    if(uploadChannel && (typeof uploadChannel !== 'string' || !(await conversationAccess(uploadChannel,request.user,{write:true})).ok)) return reply.code(400).send({error:'Canal inválido.'});
+    if(uploadChannel && (typeof uploadChannel !== 'string' || !((await accounts.conversationExists(uploadChannel)) || (await direct.canUseConversation(request.user,uploadChannel))))) return reply.code(400).send({error:'Canal inválido.'});
     const limit=uploadChannel?MAX_GENERAL_UPLOAD_BYTES:MAX_UPLOAD_BYTES;
     if(buffer.length>limit)return reply.code(413).send({error:`A imagem deve ter até ${limit===MAX_GENERAL_UPLOAD_BYTES?100:8} MB.`});
     const result=await storeMedia({id,buffer,user:request.user,limit,general:Boolean(uploadChannel),filename:uploadName(request.headers['x-upload-name'])});
@@ -288,9 +286,11 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
     const {id}=request.params;
     if(!UUID.test(id)) return reply.code(404).send({error:'Imagem não encontrada.'});
     const filter='a.id=? AND (EXISTS (SELECT 1 FROM message_attachments ma WHERE ma.attachment_id=a.id) OR EXISTS (SELECT 1 FROM profiles p WHERE p.avatar_id=a.id'+(appearance?' OR p.banner_id=a.id':'')+'))';
-    const media=await db.prepare('SELECT a.mime,a.animated,a.filename,a.size,a.request_hash,a.created_at,(SELECT m.channel FROM message_attachments ma JOIN messages m ON m.id=ma.message_id WHERE ma.attachment_id=a.id LIMIT 1) AS channel FROM attachments a WHERE '+filter).get(id);
+    const media=await db.prepare('SELECT a.mime,a.animated,a.filename,a.size,a.request_hash,a.created_at FROM attachments a WHERE '+filter).get(id);
     if(!media)return reply.code(404).send({error:'Imagem não encontrada.'});
-    if(isDm(media.channel)&&!(await connections.dmAccess(media.channel,request.user)).ok)return reply.code(404).send({error:'Imagem não encontrada.'});
+    // Anexos de conversas privadas só são entregues aos dois participantes.
+    const privateChannel=(await db.prepare("SELECT m.channel FROM message_attachments ma JOIN messages m ON m.id=ma.message_id WHERE ma.attachment_id=? AND m.channel LIKE 'dm:%'").get(id))?.channel;
+    if(privateChannel && !(await direct.canUseConversation(request.user,privateChannel)))return reply.code(404).send({error:'Imagem não encontrada.'});
     if(media.size>MAX_UPLOAD_BYTES){
       if(largeDownloads>=2)return reply.code(429).send({error:'Muitos downloads em andamento. Tente novamente em instantes.'});
       largeDownloads++;reply.raw.once('close',()=>{largeDownloads--;});
@@ -323,17 +323,6 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
     const disposition=mime.startsWith('image/')?`inline; filename="imagem.${extension}"`:`attachment; filename="arquivo"; filename*=UTF-8''${dispositionName(media.filename || 'arquivo')}`;
     return reply.header('Content-Type',mime).header('X-Content-Type-Options','nosniff').header('Content-Security-Policy',"default-src 'none'; sandbox").header('Content-Disposition',disposition).header('Cache-Control','no-store').send(body);
   });
-  const online = new Map(), idle = new Set();
-  const connections = await installConnections(app,{db,activity,online,idle,roomService,apiKey,apiSecret,serverUrl,readText});
-  // Canais do servidor valem para todos os membros; conversas privadas, só para os dois participantes
-  // (a permissão de administrador não dá acesso a elas).
-  async function conversationAccess(channel,user,{write=false,cached=false}={}) {
-    if(isDm(channel))return connections.dmAccess(channel,user,{write});
-    const exists=cached?await accounts.conversationExistsCached(channel):await accounts.conversationExists(channel);
-    return exists?{ok:true}:{ok:false,status:400,error:'Conversa inválida.'};
-  }
-  // O log administrativo não mostra com quem cada pessoa conversa no privado.
-  const logChannel=channel=>isDm(channel)?'conversa privada':channel;
   let voiceSnapshot, voiceSnapshotAt = 0, voiceRequest, lastVoiceMembers;
   async function getVoicePresence() {
     const voiceChannels = await db.prepare("SELECT id,name FROM channels WHERE kind='voice'").all();
@@ -383,15 +372,15 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
   app.get('/presence', async request => {
     const now = Date.now();
     online.set(request.user.id, now);
-    if (request.query.idle === '1') idle.add(request.user.id); else idle.delete(request.user.id);
-    for (const [id, seen] of online) if (now-seen > 45000) { online.delete(id); idle.delete(id); }
+    direct.touch(request.user.id, request.query.idle==='1');
+    for (const [id, seen] of online) if (now-seen > 45000) online.delete(id);
     const rows = (await db.prepare(`SELECT u.id,u.username,u.active,u.created_at,p.description,p.avatar_id${nameColors?',p.name_color':''}${statuses?',p.status_text':''}${appearance?',p.banner_id,p.banner_crop,p.appearance_mode,p.custom_colors,p.auto_palette':''}${accounts.authCreatedAt?',l.auth_created_at':''} FROM users u LEFT JOIN profiles p ON p.user_id=u.id${accounts.authCreatedAt?' LEFT JOIN auth_links l ON l.user_id=u.id':''}`).all());
     const granted = new Map();
     if (badges) for (const row of await db.prepare('SELECT user_id,badge FROM user_badges ORDER BY granted_at').all()) granted.set(row.user_id,[...(granted.get(row.user_id) ?? []),row.badge]);
     const serializeProfile = user => ({ id:user.id, name:user.username, description:user.description || '', avatarUrl:user.avatar_id ? '/api/media/'+user.avatar_id : null, nameColor:readableNameColor(user.name_color) ? user.name_color : null, status:user.status_text || '',
       bannerUrl:user.banner_id ? '/api/media/'+user.banner_id : null, bannerCrop:storedCrop(user.banner_crop), appearanceMode:user.appearance_mode==='custom' ? 'custom' : 'auto', customColors:storedTriple(user.custom_colors), autoPalette:storedTriple(user.auto_palette),
       badges:granted.get(user.id) ?? [], memberSince:Number(accounts.usesSupabase ? user.auth_created_at : user.created_at) || null, active:Boolean(user.active) });
-    return { users: rows.filter(user => user.active && online.has(user.id)).map(serializeProfile), profiles: rows.map(serializeProfile), nameColors, statuses, appearance, badgesEnabled:badges };
+    return { users: rows.filter(user => user.active && online.has(user.id) && direct.presenceOf(user.id)!=='offline').map(user=>({...serializeProfile(user),presence:direct.presenceOf(user.id)})), profiles: rows.map(serializeProfile), nameColors, statuses, appearance, badgesEnabled:badges };
   });
   app.patch('/profile', async (request,reply) => {
     const {description,avatarId,nameColor,status,bannerId,bannerCrop,appearanceMode,customColors,autoPalette} = request.body ?? {};
@@ -453,33 +442,29 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
   app.get('/messages', async (request,reply) => {
     reply.header('Cache-Control','no-store');
     const {after,before,since,channel='general'}=request.query;
-    const access=await conversationAccess(channel,request.user,{cached:true});
-    if(!access.ok)return reply.code(access.status).send({error:access.error});
-    const typing=isDm(channel)?connections.typingIn(channel,request.user.id):undefined;
+    if(!(await accounts.conversationExistsCached(channel)))return reply.code(400).send({error:'Conversa inválida.'});
     if(since!==undefined&&(!/^\d+$/.test(since)||!Number.isSafeInteger(Number(since))))return reply.code(400).send({error:'Página inválida.'});
     const eventCursor=await latestEvent(channel);
     if(since!==undefined){
-      if(Number(since)>=eventCursor)return {messages:[],deletedIds:[],cursor:eventCursor,typing};
+      if(Number(since)>=eventCursor)return {messages:[],deletedIds:[],cursor:eventCursor};
       const events=(await db.prepare('SELECT * FROM message_events WHERE channel=? AND seq>? ORDER BY seq LIMIT 200').all(channel,Number(since)));
-      const ids=[...new Set(events.filter(e=>e.kind==='created'||e.kind==='edited').map(e=>e.message_id))];
+      const ids=events.filter(e=>e.kind==='created').map(e=>e.message_id);
       const rows=ids.length?await db.prepare(`SELECT id,name,text,timestamp,channel,user_id,reply_to_id FROM messages WHERE id IN (${ids.map(()=>'?').join(',')}) AND deleted_at IS NULL`).all(...ids):[];
       const lookup=new Map(rows.map(row=>[row.id,row]));
-      return {messages:await serializeMessages(ids.map(id=>lookup.get(id)).filter(Boolean),request.user),deletedIds:events.filter(e=>e.kind==='deleted').map(e=>e.message_id),cursor:events.length?events.at(-1).seq:eventCursor,typing};
+      return {messages:await serializeMessages(ids.map(id=>lookup.get(id)).filter(Boolean),request.user),deletedIds:events.filter(e=>e.kind==='deleted').map(e=>e.message_id),cursor:events.length?events.at(-1).seq:eventCursor};
     }
     if((after!==undefined&&!/^\d+$/.test(after))||(before!==undefined&&!/^\d+$/.test(before))||(after!==undefined&&before!==undefined)) return reply.code(400).send({error:'Página de mensagens inválida.'});
     const cursor=Number(after??before??0);
     if(!Number.isSafeInteger(cursor))return reply.code(400).send({error:'Página de mensagens inválida.'});
     if(after!==undefined) return {messages:await serializeMessages(await db.prepare('SELECT id,name,text,timestamp,channel,user_id,reply_to_id FROM messages WHERE channel=? AND id>? AND deleted_at IS NULL ORDER BY id ASC LIMIT 100').all(channel,cursor),request.user),cursor:eventCursor};
     const rows=before===undefined?(await db.prepare('SELECT id,name,text,timestamp,channel,user_id,reply_to_id FROM messages WHERE channel=? AND deleted_at IS NULL ORDER BY id DESC LIMIT 101').all(channel)):(await db.prepare('SELECT id,name,text,timestamp,channel,user_id,reply_to_id FROM messages WHERE channel=? AND id<? AND deleted_at IS NULL ORDER BY id DESC LIMIT 101').all(channel,cursor));
-    return {messages:await serializeMessages(rows.slice(0,100).reverse(),request.user),hasMore:rows.length>100,cursor:eventCursor,typing};
+    return {messages:await serializeMessages(rows.slice(0,100).reverse(),request.user),hasMore:rows.length>100,cursor:eventCursor};
   });
   app.post('/messages', async (request,reply) => {
     const {text='',clientId,channel='general',attachmentIds=[],replyTo=null,linkPreview=false}=request.body??{};
     const name=request.user.username;
-    if((replyTo!==null&&(!Number.isSafeInteger(replyTo)||replyTo<=0))||typeof text!=='string'||text.trim().length>2000||typeof clientId!=='string'||!UUID.test(clientId)||typeof channel!=='string'||!Array.isArray(attachmentIds)||attachmentIds.length>4||new Set(attachmentIds).size!==attachmentIds.length||attachmentIds.some(id=>typeof id!=='string'||!UUID.test(id))||(!text.trim()&&!attachmentIds.length))return reply.code(400).send({error:'Escreva uma mensagem ou anexe até quatro imagens/GIFs.'});
+    if((replyTo!==null&&(!Number.isSafeInteger(replyTo)||replyTo<=0))||typeof text!=='string'||text.trim().length>2000||typeof clientId!=='string'||!UUID.test(clientId)||!(await accounts.conversationExists(channel))||!Array.isArray(attachmentIds)||attachmentIds.length>4||new Set(attachmentIds).size!==attachmentIds.length||attachmentIds.some(id=>typeof id!=='string'||!UUID.test(id))||(!text.trim()&&!attachmentIds.length))return reply.code(400).send({error:'Escreva uma mensagem ou anexe até quatro imagens/GIFs.'});
     if(typeof linkPreview!=='boolean') return reply.code(400).send({error:'Formato de prévia inválido.'});
-    const sendAccess=await conversationAccess(channel,request.user,{write:true});
-    if(!sendAccess.ok)return reply.code(sendAccess.status===400?400:sendAccess.status).send({error:sendAccess.status===400?'Escreva uma mensagem ou anexe até quatro imagens/GIFs.':sendAccess.error});
     const storedText=storeText(text.trim(),linkPreview);
     const findPrevious=()=>db.prepare('SELECT id,name,text,timestamp,channel,user_id,deleted_at,reply_to_id FROM messages WHERE client_id=?').get(clientId);
     async function retry(previous) {
@@ -499,7 +484,7 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
     const timestamp=Date.now();let messageId;
     try { await db.transaction(async()=>{
       await db.lock('channel-delete:'+channel);
-      if(!(await conversationAccess(channel,request.user,{write:true})).ok){const error=new Error('Canal removido');error.code='CHANNEL_REMOVED';throw error;}
+      if(!(await accounts.conversationExists(channel))){const error=new Error('Canal removido');error.code='CHANNEL_REMOVED';throw error;}
       const result=(await db.prepare('INSERT INTO messages(client_id,name,text,timestamp,channel,user_id,reply_to_id) VALUES(?,?,?,?,?,?,?)').run(clientId,name,storedText,timestamp,channel,request.user.id,replyTo));messageId=Number(result.lastInsertRowid);
       (await db.prepare("INSERT INTO message_events(message_id,channel,kind) VALUES(?,?,'created')").run(messageId,channel));
       const attach=db.prepare('INSERT INTO message_attachments(message_id,attachment_id,position) VALUES(?,?,?)');
@@ -512,20 +497,20 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
       throw error;
     }
     eventsChanged(channel);
-    if(isDm(channel))await connections.noteDmMessage(channel,messageId,timestamp);
-    activity.record('message-send',{actor:request.user.username,channel:logChannel(channel)});
+    activity.record('message-send',{actor:request.user.username,channel});
     return reply.code(201).send(await serializeMessage({id:messageId,name,text:storedText,timestamp,channel,user_id:request.user.id,reply_to_id:replyTo},request.user));
   });
   app.delete('/messages/:id',async(request,reply)=>{
     const id=Number(request.params.id);
     if(!Number.isSafeInteger(id))return reply.code(404).send({error:'Mensagem não encontrada.'});
     const existing=await db.prepare('SELECT channel FROM messages WHERE id=? AND deleted_at IS NULL').get(id);
-    if(!existing)return reply.code(404).send({error:'Mensagem não encontrada.'});
+    // Mensagens privadas não são alcançáveis pelas permissões administrativas da comunidade.
+    if(!existing||existing.channel.startsWith('dm:'))return reply.code(404).send({error:'Mensagem não encontrada.'});
     const result=await db.transaction(async()=>{
       await db.lock('channel-delete:'+existing.channel);
       const message=await db.prepare('SELECT * FROM messages WHERE id=? AND deleted_at IS NULL'+(db.kind==='postgres'?' FOR UPDATE':'')).get(id);
       if(!message)return 404;
-      if((request.user.role!=='admin'||isDm(message.channel))&&message.user_id!==request.user.id)return 403;
+      if(request.user.role!=='admin'&&message.user_id!==request.user.id)return 403;
       const media=(await messageMedia.all(id));
       (await db.prepare('DELETE FROM message_attachments WHERE message_id=?').run(id));
       for(const attachment of media)(await db.prepare('DELETE FROM attachments WHERE id=?').run(attachment.id));
@@ -537,37 +522,14 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
     if(result===403)return reply.code(403).send({error:'Você só pode excluir suas próprias mensagens.'});
     eventsChanged(result.channel);
     pins.remove(id);
-    activity.record('message-delete',{actor:request.user.username,channel:logChannel(result.channel)});
+    activity.record('message-delete',{actor:request.user.username,channel:result.channel});
     return {ok:true,id};
-  });
-  // Edição da própria mensagem. Quem está com o chat aberto recebe a versão nova na próxima verificação.
-  app.patch('/messages/:id',async(request,reply)=>{
-    if(!edits)return reply.code(503).send({error:'A edição de mensagens ainda não foi ativada no servidor.'});
-    const id=Number(request.params.id), text=request.body?.text;
-    if(!Number.isSafeInteger(id)||id<=0)return reply.code(404).send({error:'Mensagem não encontrada.'});
-    if(typeof text!=='string'||text.trim().length>2000)return reply.code(400).send({error:'A mensagem pode ter até 2000 caracteres.'});
-    const message=await db.prepare('SELECT id,name,text,timestamp,channel,user_id,reply_to_id FROM messages WHERE id=? AND deleted_at IS NULL').get(id);
-    if(!message)return reply.code(404).send({error:'Mensagem não encontrada.'});
-    if(message.user_id!==request.user.id)return reply.code(403).send({error:'Você só pode editar suas próprias mensagens.'});
-    const access=await conversationAccess(message.channel,request.user,{write:true});
-    if(!access.ok)return reply.code(access.status).send({error:access.error});
-    if(!text.trim()&&!(await messageMedia.all(id)).length)return reply.code(400).send({error:'A mensagem não pode ficar vazia. Para apagar, use Excluir.'});
-    const storedText=storeText(text.trim(),Boolean(readText(message.text).linkPreview));
-    if(storedText===message.text)return serializeMessage(message,request.user);
-    await db.transaction(async()=>{
-      await db.prepare('UPDATE messages SET text=?,edited_at=? WHERE id=?').run(storedText,Date.now(),id);
-      await db.prepare("DELETE FROM message_events WHERE message_id=? AND kind='edited'").run(id);
-      await db.prepare("INSERT INTO message_events(message_id,channel,kind) VALUES(?,?,'edited')").run(id,message.channel);
-    });
-    eventsChanged(message.channel);
-    return serializeMessage({...message,text:storedText},request.user);
   });
   // Mensagens fixadas: referências guardadas em arquivo (server/data/pins.json); o conteúdo vem da mensagem.
   app.get('/pins', async (request,reply) => {
     reply.header('Cache-Control','no-store');
     const channel=request.query.channel;
-    const access=await conversationAccess(channel,request.user,{cached:true});
-    if(!access.ok)return reply.code(access.status).send({error:access.error});
+    if(typeof channel!=='string'||!(await accounts.conversationExistsCached(channel)))return reply.code(400).send({error:'Conversa inválida.'});
     const list=pins.list(channel);
     if(!list.length)return {pins:[],max:MAX_PINS_PER_CHANNEL};
     const ids=list.map(pin=>pin.id);
@@ -576,16 +538,16 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
     const messages=new Map((await serializeMessages(rows,request.user)).map(message=>[message.id,message]));
     const pinners=[...new Set(list.map(pin=>pin.pinnedBy))];
     const names=new Map((await db.prepare(`SELECT id,username FROM users WHERE id IN (${pinners.map(()=>'?').join(',')})`).all(...pinners)).map(user=>[user.id,user.username]));
-    return {max:MAX_PINS_PER_CHANNEL,pins:list.filter(pin=>messages.has(pin.id)).map(pin=>{const message=messages.get(pin.id);return {message,pinnedAt:pin.pinnedAt,pinnedBy:names.get(pin.pinnedBy)??null,canUnpin:(request.user.role==='admin'&&!isDm(channel))||pin.pinnedBy===request.user.id||message.user_id===request.user.id||isDm(channel)};})};
+    return {max:MAX_PINS_PER_CHANNEL,pins:list.filter(pin=>messages.has(pin.id)).map(pin=>{const message=messages.get(pin.id);return {message,pinnedAt:pin.pinnedAt,pinnedBy:names.get(pin.pinnedBy)??null,canUnpin:request.user.role==='admin'||pin.pinnedBy===request.user.id||message.user_id===request.user.id};})};
   });
   app.post('/messages/:id/pin', async (request,reply) => {
     const id=Number(request.params.id);
     if(!Number.isSafeInteger(id)||id<=0)return reply.code(404).send({error:'Mensagem não encontrada.'});
     const message=await db.prepare('SELECT id,channel FROM messages WHERE id=? AND deleted_at IS NULL').get(id);
-    if(!message||!(await conversationAccess(message.channel,request.user)).ok)return reply.code(404).send({error:'Mensagem não encontrada.'});
+    if(!message||!(await accounts.conversationExists(message.channel)))return reply.code(404).send({error:'Mensagem não encontrada.'});
     const result=pins.add(message.channel,id,request.user.id);
     if(result==='full')return reply.code(409).send({error:`Este canal já tem ${MAX_PINS_PER_CHANNEL} mensagens fixadas. Desafixe alguma antes de fixar outra.`});
-    if(result==='added')activity.record('message-pin',{actor:request.user.username,channel:logChannel(message.channel)});
+    if(result==='added')activity.record('message-pin',{actor:request.user.username,channel:message.channel});
     return {ok:true,id,channel:message.channel};
   });
   app.delete('/messages/:id/pin', async (request,reply) => {
@@ -593,11 +555,9 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
     const pin=Number.isSafeInteger(id)?pins.find(id):null;
     if(!pin)return reply.code(404).send({error:'Esta mensagem não está fixada.'});
     const message=await db.prepare('SELECT user_id FROM messages WHERE id=?').get(id);
-    // Em conversa privada, qualquer um dos dois participantes desafixa; ninguém de fora.
-    if(isDm(pin.channel)){if(!(await conversationAccess(pin.channel,request.user)).ok)return reply.code(404).send({error:'Esta mensagem não está fixada.'});}
-    else if(request.user.role!=='admin'&&pin.pinnedBy!==request.user.id&&message?.user_id!==request.user.id)return reply.code(403).send({error:'Só quem fixou, o autor da mensagem ou um administrador pode desafixar.'});
+    if(request.user.role!=='admin'&&pin.pinnedBy!==request.user.id&&message?.user_id!==request.user.id)return reply.code(403).send({error:'Só quem fixou, o autor da mensagem ou um administrador pode desafixar.'});
     pins.remove(id);
-    activity.record('message-unpin',{actor:request.user.username,channel:logChannel(pin.channel)});
+    activity.record('message-unpin',{actor:request.user.username,channel:pin.channel});
     return {ok:true,id};
   });
   return app;

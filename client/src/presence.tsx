@@ -8,6 +8,7 @@ import type { ProfileData } from './profile-card';
 import { AppearanceColors, BannerControls, prepareBanner } from './profile-appearance-editor';
 import { EntrySoundEditor } from './entry-sound';
 import { MenuButton } from './menu';
+import { PrivacySettings, ProfileConnectionActions } from './connections';
 
 const EDIT_PROFILE_EVENT = 'pg-edit-profile';
 import { groupMembers } from './member-groups';
@@ -40,6 +41,9 @@ function OwnDescription({profile,onSaved}:{profile:OnlineUser;onSaved:()=>Promis
   }
   return <form className="own-description" onSubmit={save}><label>Sua descrição<textarea maxLength={200} value={text} onChange={event => setText(event.target.value)} placeholder="Conta um pouco sobre você" disabled={saving}/></label><div className="own-description-actions"><small>{text.length}/200</small><button className="button primary" disabled={saving || text === profile.description}>{saving ? 'Salvando…' : 'Salvar descrição'}</button></div>{message && <p role="status">{message}</p>}</form>;
 }
+// Desde quando a aba está escondida (para o status "ausente" automático).
+let hiddenSince = typeof document !== 'undefined' && document.hidden ? Date.now() : 0;
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { hiddenSince = document.hidden ? Date.now() : 0; });
 export function PresenceProvider({children}:{children:ReactNode}) {
   const {user} = useAccount();
   const [people,setPeople] = useState<OnlineUser[]>([]);
@@ -51,7 +55,8 @@ export function PresenceProvider({children}:{children:ReactNode}) {
   const [music,setMusic] = useState<Record<string,NowPlaying>>({});
   const [selected,setSelected] = useState<string | null>(null);
   async function refresh() {
-    const data = await jsonApi('/api/presence');
+    // Aba em segundo plano há mais de 5 minutos: aparece como ausente para os amigos.
+    const data = await jsonApi('/api/presence' + (hiddenSince && Date.now() - hiddenSince > 300000 ? '?idle=1' : ''));
     setPeople(data.users); setProfiles(data.profiles ?? data.users); setNameColors(data.nameColors === true); setStatuses(data.statuses === true); setAppearance(data.appearance === true);
   }
   useEffect(() => {
@@ -84,7 +89,7 @@ export function PresenceProvider({children}:{children:ReactNode}) {
     {profile && <dialog className="admin-dialog profile-dialog" ref={element=>{if(element&&!element.open)element.showModal();}}
       onCancel={event=>{if(event.target===event.currentTarget)setSelected(null);}} onClose={event=>{if(event.target===event.currentTarget)setSelected(null);}} aria-labelledby="profile-dialog-name">
       <ProfileCard profile={profile} headingId="profile-dialog-name" actions={<>
-        {profile.id===user.id && <ProfileEditor variant="button"/>}
+        {profile.id===user.id ? <ProfileEditor variant="button"/> : <ProfileConnectionActions userId={profile.id} onNavigate={()=>setSelected(null)}/>}
         <button className="button subtle profile-close" onClick={()=>setSelected(null)} aria-label="Fechar perfil">×</button>
       </>}>
         {profile.id===user.id ? <OwnDescription key={profile.description} profile={profile} onSaved={refresh} /> : undefined}
@@ -239,7 +244,7 @@ export function ProfileEditor({status,variant='card'}:{status?:string;variant?:'
   const previewProfile:ProfileData = {...(own ?? {id:user.id,description:''}), name:shown.name, avatarUrl:shown.avatarUrl, nameColor:chosenColor && !colorProblem ? chosenColor : null, status:statusText.trim(), description, bannerUrl:shownBanner, bannerCrop:crop, appearanceMode:mode, customColors:custom ? paletteToTriple(custom) : null, autoPalette:bannerFile || removeBanner ? null : own?.autoPalette ?? null};
   const autoStatus = !shownBanner ? 'none' : bannerFile ? newPalette?.palette===undefined ? 'loading' : newPalette.palette ? 'ready' : 'failed' : 'ready';
   const accountPanels = <>
-    {panel==='settings' && <SettingsPanel onClose={() => setPanel(null)} onPassword={() => setPanel('password')} onAdmin={() => setPanel('admin')}/>}
+    {panel==='settings' && <SettingsPanel onClose={() => setPanel(null)} onPassword={() => setPanel('password')} onAdmin={() => setPanel('admin')} extra={<PrivacySettings/>}/>}
     {panel==='password' && <PasswordPanel onClose={() => setPanel(null)}/>}
     {panel==='admin' && <AdminPanel initialTab={adminTab} onClose={() => setPanel(null)}/>}
   </>;

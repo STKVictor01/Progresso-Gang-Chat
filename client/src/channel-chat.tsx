@@ -11,6 +11,8 @@ import { GifPicker } from './gif-picker';
 import type { GifResult } from './gif-picker';
 import { gifId, gifMessage } from './giphy';
 import { LinkCard } from './link-card';
+import { parseVideo } from './video-embeds';
+import { VideoPlayer } from './video-embed';
 import { formattedPaste, messageLinks } from './message-links';
 import { chatPollDelay } from './polling';
 import { PinIcon, PinnedBar, PinnedDialog, usePins } from './pinned-messages';
@@ -66,10 +68,13 @@ function FileAttachment({attachment}:{attachment:Attachment}) {
 // Também usado nas conversas privadas.
 export function LinkedMessage({text,showCard,mark}:{text:string;showCard?:boolean;mark:(value:string)=>ReactNode}) {
   const links=useMemo(()=>messageLinks(text),[text]);
+  // Até dois vídeos por mensagem, sem repetir o mesmo player.
+  const videos=useMemo(()=>{const seen=new Set<string>();return links.map(link=>parseVideo(link.href,location.hostname)).filter(video=>video&&!seen.has(video.src)&&seen.add(video.src)).slice(0,2) as NonNullable<ReturnType<typeof parseVideo>>[];},[links]);
+  const firstIsVideo=!!links[0]&&!!parseVideo(links[0].href);
   return <><p>{links.map((link,index)=>{
     const before=text.slice(index ? links[index-1].end : 0,link.start);
     return <Fragment key={link.start}>{mark(before)}<a className="message-link" href={link.href} target="_blank" rel="noopener noreferrer" title={link.href}>{link.label}</a></Fragment>;
-  })}{mark(text.slice(links.at(-1)?.end ?? 0))}</p>{showCard && links[0] && <LinkCard key={links[0].href} href={links[0].href}/>}</>;
+  })}{mark(text.slice(links.at(-1)?.end ?? 0))}</p>{showCard && links[0] && !firstIsVideo && <LinkCard key={links[0].href} href={links[0].href}/>}{videos.map(video=><VideoPlayer key={video.src} video={video}/>)}</>;
 }
 export function GiphyMessage({id,reducedMotion}:{id:string;reducedMotion:boolean}) {
   const [playing,setPlaying]=useState(!reducedMotion);

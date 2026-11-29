@@ -1,5 +1,7 @@
 {$SITE_DOMAIN} {
-  encode zstd gzip
+  # O canal de eventos (SSE) das conexões privadas precisa chegar sem compressão nem buffer.
+  @compressible not path /api/events
+  encode @compressible zstd gzip
   header {
     X-Content-Type-Options nosniff
     X-Frame-Options DENY
@@ -9,7 +11,9 @@
   handle_path /api/* {
     @internal path /health /ready
     respond @internal 404
-    reverse_proxy 127.0.0.1:3001
+    reverse_proxy 127.0.0.1:3001 {
+      flush_interval -1
+    }
   }
   handle {
     root * /srv

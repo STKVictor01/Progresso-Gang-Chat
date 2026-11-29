@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { api, jsonApi } from './api';
 import { AdminPanel, PasswordPanel, SettingsPanel, useAccount } from './accounts';
+import { ProfileActions } from './profile-actions';
 import { normalizeHexColor, readableNameColor } from './chat-format';
 import { bannerPalette, ProfileAvatar, ProfileCard, ProfileMiniCard } from './profile-card';
 import type { ProfileData } from './profile-card';
@@ -16,7 +17,8 @@ import type { BannerCrop, ProfilePalette } from './profile-appearance';
 
 const COLOR_SUGGESTIONS = ['#ff8b7f','#e6c48b','#f5d76e','#8fd694','#6ed3cf','#7fb2ff','#b79cff','#ff9ad5'];
 
-type OnlineUser = ProfileData;
+type OnlineUser = ProfileData & {presence?:'online'|'away'|'busy'};
+const IDLE_AFTER = 5 * 60 * 1000;
 
 export type NowPlaying = {title:string;artist:string;cover?:string};
 type PresenceState = { music:Record<string,NowPlaying>; people:OnlineUser[]; profiles:OnlineUser[]; voiceChannels:Record<string,string[]> | null; refresh:()=>Promise<void>; showProfile:(id:string)=>void; nameColors:boolean; statuses:boolean; appearance:boolean };
@@ -50,10 +52,20 @@ export function PresenceProvider({children}:{children:ReactNode}) {
   const [voiceChannels,setVoiceChannels] = useState<Record<string,string[]> | null>(null);
   const [music,setMusic] = useState<Record<string,NowPlaying>>({});
   const [selected,setSelected] = useState<string | null>(null);
+  const lastActivity = useRef(0);
   async function refresh() {
-    const data = await jsonApi('/api/presence');
+    // Sem interação por alguns minutos, o status aparece como ausente para os amigos.
+    const idle = lastActivity.current && Date.now() - lastActivity.current > IDLE_AFTER;
+    const data = await jsonApi('/api/presence' + (idle ? '?idle=1' : ''));
     setPeople(data.users); setProfiles(data.profiles ?? data.users); setNameColors(data.nameColors === true); setStatuses(data.statuses === true); setAppearance(data.appearance === true);
   }
+  useEffect(() => {
+    lastActivity.current = Date.now();
+    const active = () => { const wasIdle = Date.now() - lastActivity.current > IDLE_AFTER; lastActivity.current = Date.now(); if (wasIdle) void refresh().catch(() => {}); };
+    const events = ['pointerdown','keydown','visibilitychange'] as const;
+    for (const name of events) window.addEventListener(name, active);
+    return () => { for (const name of events) window.removeEventListener(name, active); };
+  }, []);
   useEffect(() => {
     const initial = setTimeout(() => void refresh().catch(() => {}), 0);
     const timer = setInterval(() => void refresh().catch(() => {}), 15000);
@@ -87,7 +99,7 @@ export function PresenceProvider({children}:{children:ReactNode}) {
         {profile.id===user.id && <ProfileEditor variant="button"/>}
         <button className="button subtle profile-close" onClick={()=>setSelected(null)} aria-label="Fechar perfil">×</button>
       </>}>
-        {profile.id===user.id ? <OwnDescription key={profile.description} profile={profile} onSaved={refresh} /> : undefined}
+        {profile.id===user.id ? <OwnDescription key={profile.description} profile={profile} onSaved={refresh} /> : <><p className={profile.description ? undefined : 'profile-card-empty'}>{profile.description || 'Sem descrição ainda.'}</p><ProfileActions key={profile.id} userId={profile.id} name={profile.name} onDone={()=>setSelected(null)} /></>}
       </ProfileCard>
     </dialog>}
   </PresenceContext.Provider>;

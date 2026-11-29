@@ -11,12 +11,13 @@ import { installAccounts } from './accounts.js';
 import { normalizeSoundboardWav, validSoundboardWav } from './soundboard-audio.js';
 import { createActivityLog } from './activity-log.js';
 import { installMusic } from './music.js';
+import { installDirect } from './direct.js';
 import { createMediaCache } from './media-cache.js';
 import { createPinStore, MAX_PINS_PER_CHANNEL } from './pins.js';
 
 export const VOICE_CHANNELS = [{ id: 'geral', name: 'Geral' }, { id: 'jogatina', name: 'Jogatina' }];
 export const MESSAGE_CHANNELS = ['general', 'voice:geral', 'voice:jogatina'];
-export const HEALTH_VERSION = 33;
+export const HEALTH_VERSION = 34;
 export const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 export const MAX_GENERAL_UPLOAD_BYTES = 100 * 1024 * 1024;
 const MAX_PIXELS = 20_000_000;
@@ -68,7 +69,7 @@ function readText(text) {
   return {text:text.startsWith(literalPrefix) ? text.slice(literalPrefix.length) : text};
 }
 
-export async function createApp({ dbPath, databaseUrl, certificatePath, schema, apiKey, apiSecret, serverUrl, internalServerUrl = serverUrl, logger = true, activityLogPath, pinsPath, maxMediaStorageBytes = 512 * 1024 * 1024, ownerSetupToken, ownerSetupExpiresAt, secureCookies = true, allowedOrigins = ['http://localhost:5173', 'https://' + new URL(serverUrl).hostname], trustProxy = false, requireExistingOwner = false, musicMaxRooms = Infinity, authProvider, onOwnerReady, startupCleanup = true, gifApiKey, roomService = new RoomServiceClient(internalServerUrl.replace(/^ws/, 'http'), apiKey, apiSecret, { requestTimeout: 3 }) }) {
+export async function createApp({ dbPath, databaseUrl, certificatePath, schema, apiKey, apiSecret, serverUrl, internalServerUrl = serverUrl, logger = true, activityLogPath, pinsPath, maxMediaStorageBytes = 512 * 1024 * 1024, ownerSetupToken, ownerSetupExpiresAt, secureCookies = true, allowedOrigins = ['http://localhost:5173', 'https://' + new URL(serverUrl).hostname], trustProxy = false, requireExistingOwner = false, musicMaxRooms = Infinity, authProvider, onOwnerReady, startupCleanup = true, ringTimeoutMs, gifApiKey, roomService = new RoomServiceClient(internalServerUrl.replace(/^ws/, 'http'), apiKey, apiSecret, { requestTimeout: 3 }) }) {
   if (!databaseUrl && dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
   const db = databaseUrl ? postgresDatabase(databaseUrl,certificatePath,schema) : sqliteDatabase(dbPath);
   if(requireExistingOwner) {
@@ -151,9 +152,11 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
   // Banner e cores do perfil, e as insígnias (como Membro Fundador), também dependem da migração.
   const appearance = (await Promise.all(['banner_id','banner_crop','appearance_mode','custom_colors','auto_palette'].map(profileColumn))).every(Boolean);
   const badges = db.kind==='sqlite' || Boolean(await db.prepare("SELECT 1 AS ok FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='user_badges'").get());
+  const online = new Map();
+  const direct = await installDirect(app, db, {serializeMessages, messageMedia, storeText, readText, roomService, apiKey, apiSecret, serverUrl, online, recordEvent:activity.record, ...(ringTimeoutMs?{ringTimeoutMs}:{})});
   if (startupCleanup) await cleanAbandoned();
   // The launcher compares this version to restart a backend left running from before an update.
-  app.get('/health', async () => ({ status:'online', application:'progresso-gang-chat', version:HEALTH_VERSION, features:['accounts'], database:db.kind, pid:process.pid }));
+  app.get('/health', async () => ({ status:'online', application:'progresso-gang-chat', version:HEALTH_VERSION, features:direct.enabled?['accounts','connections']:['accounts'], database:db.kind, pid:process.pid }));
   app.get('/ready', async (_request,reply) => {try {await db.prepare('SELECT 1 AS ok').get();return {ready:true};} catch {return reply.code(503).send({ready:false});}});
   app.get('/admin/logs',async()=>({events:activity.list()}));
   const entrySoundChannel='__voice_entry__';
@@ -228,7 +231,7 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
     const buffer=request.body;
     if(typeof id!=='string'||!UUID.test(id)||!Buffer.isBuffer(buffer)||!buffer.length) return reply.code(400).send({error:'Selecione uma imagem ou GIF válido.'});
     const uploadChannel=request.headers['x-upload-channel'];
-    if(uploadChannel && (typeof uploadChannel !== 'string' || !(await accounts.conversationExists(uploadChannel)))) return reply.code(400).send({error:'Canal inválido.'});
+    if(uploadChannel && (typeof uploadChannel !== 'string' || !((await accounts.conversationExists(uploadChannel)) || (await direct.canUseConversation(request.user,uploadChannel))))) return reply.code(400).send({error:'Canal inválido.'});
     const limit=uploadChannel?MAX_GENERAL_UPLOAD_BYTES:MAX_UPLOAD_BYTES;
     if(buffer.length>limit)return reply.code(413).send({error:`A imagem deve ter até ${limit===MAX_GENERAL_UPLOAD_BYTES?100:8} MB.`});
     const result=await storeMedia({id,buffer,user:request.user,limit,general:Boolean(uploadChannel),filename:uploadName(request.headers['x-upload-name'])});
@@ -285,6 +288,9 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
     const filter='a.id=? AND (EXISTS (SELECT 1 FROM message_attachments ma WHERE ma.attachment_id=a.id) OR EXISTS (SELECT 1 FROM profiles p WHERE p.avatar_id=a.id'+(appearance?' OR p.banner_id=a.id':'')+'))';
     const media=await db.prepare('SELECT a.mime,a.animated,a.filename,a.size,a.request_hash,a.created_at FROM attachments a WHERE '+filter).get(id);
     if(!media)return reply.code(404).send({error:'Imagem não encontrada.'});
+    // Anexos de conversas privadas só são entregues aos dois participantes.
+    const privateChannel=(await db.prepare("SELECT m.channel FROM message_attachments ma JOIN messages m ON m.id=ma.message_id WHERE ma.attachment_id=? AND m.channel LIKE 'dm:%'").get(id))?.channel;
+    if(privateChannel && !(await direct.canUseConversation(request.user,privateChannel)))return reply.code(404).send({error:'Imagem não encontrada.'});
     if(media.size>MAX_UPLOAD_BYTES){
       if(largeDownloads>=2)return reply.code(429).send({error:'Muitos downloads em andamento. Tente novamente em instantes.'});
       largeDownloads++;reply.raw.once('close',()=>{largeDownloads--;});
@@ -317,7 +323,6 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
     const disposition=mime.startsWith('image/')?`inline; filename="imagem.${extension}"`:`attachment; filename="arquivo"; filename*=UTF-8''${dispositionName(media.filename || 'arquivo')}`;
     return reply.header('Content-Type',mime).header('X-Content-Type-Options','nosniff').header('Content-Security-Policy',"default-src 'none'; sandbox").header('Content-Disposition',disposition).header('Cache-Control','no-store').send(body);
   });
-  const online = new Map();
   let voiceSnapshot, voiceSnapshotAt = 0, voiceRequest, lastVoiceMembers;
   async function getVoicePresence() {
     const voiceChannels = await db.prepare("SELECT id,name FROM channels WHERE kind='voice'").all();
@@ -367,6 +372,7 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
   app.get('/presence', async request => {
     const now = Date.now();
     online.set(request.user.id, now);
+    direct.touch(request.user.id, request.query.idle==='1');
     for (const [id, seen] of online) if (now-seen > 45000) online.delete(id);
     const rows = (await db.prepare(`SELECT u.id,u.username,u.active,u.created_at,p.description,p.avatar_id${nameColors?',p.name_color':''}${statuses?',p.status_text':''}${appearance?',p.banner_id,p.banner_crop,p.appearance_mode,p.custom_colors,p.auto_palette':''}${accounts.authCreatedAt?',l.auth_created_at':''} FROM users u LEFT JOIN profiles p ON p.user_id=u.id${accounts.authCreatedAt?' LEFT JOIN auth_links l ON l.user_id=u.id':''}`).all());
     const granted = new Map();
@@ -374,7 +380,7 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
     const serializeProfile = user => ({ id:user.id, name:user.username, description:user.description || '', avatarUrl:user.avatar_id ? '/api/media/'+user.avatar_id : null, nameColor:readableNameColor(user.name_color) ? user.name_color : null, status:user.status_text || '',
       bannerUrl:user.banner_id ? '/api/media/'+user.banner_id : null, bannerCrop:storedCrop(user.banner_crop), appearanceMode:user.appearance_mode==='custom' ? 'custom' : 'auto', customColors:storedTriple(user.custom_colors), autoPalette:storedTriple(user.auto_palette),
       badges:granted.get(user.id) ?? [], memberSince:Number(accounts.usesSupabase ? user.auth_created_at : user.created_at) || null, active:Boolean(user.active) });
-    return { users: rows.filter(user => user.active && online.has(user.id)).map(serializeProfile), profiles: rows.map(serializeProfile), nameColors, statuses, appearance, badgesEnabled:badges };
+    return { users: rows.filter(user => user.active && online.has(user.id) && direct.presenceOf(user.id)!=='offline').map(user=>({...serializeProfile(user),presence:direct.presenceOf(user.id)})), profiles: rows.map(serializeProfile), nameColors, statuses, appearance, badgesEnabled:badges };
   });
   app.patch('/profile', async (request,reply) => {
     const {description,avatarId,nameColor,status,bannerId,bannerCrop,appearanceMode,customColors,autoPalette} = request.body ?? {};
@@ -498,7 +504,8 @@ export async function createApp({ dbPath, databaseUrl, certificatePath, schema, 
     const id=Number(request.params.id);
     if(!Number.isSafeInteger(id))return reply.code(404).send({error:'Mensagem não encontrada.'});
     const existing=await db.prepare('SELECT channel FROM messages WHERE id=? AND deleted_at IS NULL').get(id);
-    if(!existing)return reply.code(404).send({error:'Mensagem não encontrada.'});
+    // Mensagens privadas não são alcançáveis pelas permissões administrativas da comunidade.
+    if(!existing||existing.channel.startsWith('dm:'))return reply.code(404).send({error:'Mensagem não encontrada.'});
     const result=await db.transaction(async()=>{
       await db.lock('channel-delete:'+existing.channel);
       const message=await db.prepare('SELECT * FROM messages WHERE id=? AND deleted_at IS NULL'+(db.kind==='postgres'?' FOR UPDATE':'')).get(id);

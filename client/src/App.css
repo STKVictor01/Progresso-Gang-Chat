@@ -1688,38 +1688,42 @@ input::placeholder { color: var(--muted); }
   .community-sidebar:not(:hover):not(:focus-within) .voice-channel > svg { margin-top:0; }
 }
 
-/* Controles da call sob demanda no cabeçalho. */
-.header-actions .call-panel-trigger { position:relative; width:44px; height:44px; color:var(--text); }
-.call-panel-trigger i {
-  position:absolute; top:6px; right:6px; width:9px; height:9px; border-radius:50%;
-  border:1px solid var(--surface); background:var(--warning);
+/* Ações essenciais da call ficam no cabeçalho mesmo ao navegar entre conversas. */
+.call-quick {
+  display:grid; grid-template-columns:minmax(86px,1fr) repeat(3,44px); align-items:center;
+  gap:4px; flex-shrink:0;
 }
+.call-quick > button, .progresso-app .call-quick .leave-button {
+  display:inline-flex; align-items:center; justify-content:center; position:relative;
+  min-width:0; min-height:44px; margin:0; padding:4px; color:var(--text);
+  background:var(--raised); border:1px solid var(--line); border-radius:var(--radius-sm);
+}
+.call-quick > button:hover:not(:disabled) { background:var(--raised-hover); }
+.call-quick .call-panel-trigger { justify-content:center; gap:8px; padding:0 10px; font-size:var(--font-md); font-weight:700; }
+.call-panel-trigger i { flex:none; width:8px; height:8px; border-radius:50%; background:var(--warning); }
 .call-panel-trigger i.connected { background:var(--online); }
-.call-panel-trigger > span { display:none; }
-@media (min-width:1100px) {
-  .header-actions .call-panel-trigger { width:auto; gap:6px; padding:0 12px; background:var(--raised); }
-  .call-panel-trigger > span { display:inline; font-size:var(--font-sm); font-weight:600; }
+.call-panel-trigger > span { min-width:0; text-align:left; }
+.call-panel-trigger small { display:none; }
+.call-panel-trigger > svg { flex-shrink:0; color:var(--muted); }
+.call-quick > [data-lk-enabled=false], .call-quick .deafen-toggle[aria-pressed=true] {
+  color:var(--rose); background:var(--accent-soft); border-color:var(--accent-line);
+}
+.progresso-app .call-quick .leave-button { width:100%; color:white; border-color:var(--accent); background:var(--accent); }
+.progresso-app .call-quick .leave-button:hover { background:var(--accent-hover); }
+@media (max-width:1199px) {
+  .community-shell > .page-header:has(.call-quick) { flex-wrap:wrap; row-gap:6px; }
+  .call-quick { flex-basis:100%; }
+  .call-quick .call-panel-trigger { justify-content:flex-start; }
+  .call-panel-trigger > svg { margin-left:auto; }
+  .call-panel-trigger small {
+    display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    color:var(--muted); font-size:var(--font-xs); font-weight:400;
+  }
 }
 .call-panel-title { min-width:0; }
 .call-panel-title h2 { overflow-wrap:anywhere; }
 .call-panel-title small { color:var(--text-2); font-size:var(--font-xs); }
-.call-panel-more { margin-top:12px; border-top:1px solid var(--line); }
-.call-panel-more > summary {
-  display:flex; align-items:center; justify-content:space-between; min-height:44px;
-  padding:0 6px; list-style:none; color:var(--text-2); font-size:var(--font-sm); cursor:pointer;
-}
-.call-panel-more > summary::-webkit-details-marker { display:none; }
-.call-panel-more[open] > summary svg { rotate:180deg; }
 .call-options-sheet .share-audio-notice { margin-top:12px; padding:8px; border-radius:var(--radius-sm); }
-.phone-call-controls { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
-.phone-call-controls > button, .progresso-app .phone-call-controls .leave-button {
-  display:inline-flex; align-items:center; justify-content:center; position:relative; min-width:0; min-height:48px;
-  padding:4px; color:var(--text); background:var(--raised); border:1px solid var(--line); border-radius:8px;
-}
-.progresso-app .phone-call-controls .leave-button { width:100%; min-height:48px; margin:0; color:white; border-color:var(--accent); background:var(--accent); }
-.progresso-app .phone-call-controls .leave-button:hover { background:var(--accent-hover); }
-.phone-call-controls > [data-lk-enabled=true] { background:var(--accent-soft); border-color:var(--terracotta); }
-.phone-call-controls .deafen-toggle[aria-pressed=true] { color:var(--danger); background:var(--danger-soft); }
 dialog.call-options-sheet {
   position:fixed; inset:auto 0 0; box-sizing:border-box; margin:0 auto; width:min(100%,540px);
   max-width:100%; max-height:85dvh; padding:16px 16px max(18px,env(safe-area-inset-bottom));
@@ -1753,7 +1757,7 @@ dialog.call-options-sheet {
 .sheet-devices .lk-device-menu[style*="visibility: hidden"] { display:none; }
 .sheet-devices > div > button { height:auto; }
 .sheet-devices .lk-device-menu button { min-height:44px; white-space:normal; overflow-wrap:anywhere; }
-.phone-call-controls button:focus-visible, .call-options-sheet button:focus-visible { outline:2px solid var(--rose); outline-offset:-2px; }
+.call-quick button:focus-visible, .call-options-sheet button:focus-visible { outline:2px solid var(--rose); outline-offset:-2px; }
 
 /* ---------- Qualidade da transmissão de tela ---------- */
 .share-quality-dialog { width:min(520px,calc(100vw - 24px)); }

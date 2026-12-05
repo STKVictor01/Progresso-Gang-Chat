@@ -97,8 +97,10 @@
 .cx-profile-actions { display: grid; gap: 10px; margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
 .cx-profile-status { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; }
 .cx-profile-status .cx-status { position: static; border-color: transparent; }
-.cx-action-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.cx-secondary-actions .button { min-height: 40px; font-size: 12px; }
+.cx-action-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.cx-action-row .cx-round { background:var(--raised); border-color:var(--line); }
+.cx-action-row .cx-profile-message { background:var(--accent); color:#fff; border-color:var(--accent); }
+.cx-action-row .cx-profile-message:hover:not(:disabled) { background:var(--accent-hover); color:#fff; }
 .cx-badge { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; background: var(--accent-soft); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--rose); font-size: 12px; font-weight: 700; }
 
 /* Avisos */

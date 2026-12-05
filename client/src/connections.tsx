@@ -10,6 +10,7 @@ import type { Conversation, ConnectionsData, OwnStatus, Person, Privacy } from '
 import { usePrivateCall } from './private-call-context';
 import { Glyph } from './glyphs';
 import { MenuButton } from './menu';
+import { channelLabel } from './channel-refs';
 import { DirectChat } from './direct-chat';
 import { PersonAvatar } from './person-avatar';
 import './connections.css';
@@ -64,8 +65,8 @@ export function ConnectionsProvider({ children, onShow, visible }: { children: R
         const viewing = view.current.visible && view.current.activeId === conversationId && document.visibilityState === 'visible';
         if (!viewing) {
           messageSound();
-          toast({ title: 'Mensagem de ' + (from?.name || 'alguém'), body: String(data.preview || ''), action: () => void openById(conversationId) });
-          void systemNotify('Mensagem de ' + (from?.name || 'alguém'), String(data.preview || ''), 'dm-' + conversationId, () => void openById(conversationId));
+          toast({ title: 'Mensagem de ' + (from?.name || 'alguém'), body: channelLabel(String(data.preview || '')), action: () => void openById(conversationId) });
+          void systemNotify('Mensagem de ' + (from?.name || 'alguém'), channelLabel(String(data.preview || '')), 'dm-' + conversationId, () => void openById(conversationId));
         }
       }
       if (event.type === 'friend-request') {
@@ -266,7 +267,7 @@ export function ConnectionsView({ visible }: { visible: boolean }) {
       <h2 className="sidebar-section-label cx-rail-label">CONVERSAS RECENTES <span>{conversations.length}</span></h2>
       {conversations.length ? <ul className="cx-conversations">{conversations.map(item => <li key={item.id}><button className={'cx-conversation ' + (active?.id === item.id ? 'active' : '')} aria-current={active?.id === item.id ? 'page' : undefined} onClick={() => connections.openExisting(item)}>
         <PersonAvatar person={item.user} />
-        <span className="cx-conversation-text"><strong>{item.user.name}</strong><small>{item.lastMessage ? (item.lastMessage.mine ? 'Você: ' : '') + (item.lastMessage.attachment ? 'Anexo' : item.lastMessage.text) : 'Sem mensagens'}</small></span>
+        <span className="cx-conversation-text"><strong>{item.user.name}</strong><small>{item.lastMessage ? (item.lastMessage.mine ? 'Você: ' : '') + (item.lastMessage.attachment ? 'Anexo' : channelLabel(item.lastMessage.text)) : 'Sem mensagens'}</small></span>
         <span className="cx-conversation-meta">{item.lastMessage && <time>{relativeTime(item.lastMessage.timestamp)}</time>}{item.muted ? <Glyph name="bellOff" size={14} label="Silenciada" /> : item.unread > 0 && <span className="cx-count" aria-label={item.unread + ' não lidas'}>{item.unread > 99 ? '99+' : item.unread}</span>}</span>
       </button></li>)}</ul> : <p className="sidebar-empty">{query ? 'Nada encontrado.' : 'Suas conversas privadas aparecem aqui.'}</p>}
       {!connections.live && <p className="cx-live-note" role="status">Atualização em tempo real indisponível. Sincronizando a cada poucos segundos.</p>}

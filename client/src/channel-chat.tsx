@@ -4,7 +4,9 @@ import { createPortal } from 'react-dom';
 import type { ClipboardEvent, FormEvent, ReactNode } from 'react';
 import { usePresence } from './presence';
 import { useAccount } from './accounts';
-import { hasMention, mentionQuery, mentionRanges } from './mentions';
+import { hasMention, mentionRanges } from './mentions';
+import { ChannelMentions, useChatMentions } from './channel-mentions';
+import { channelLabel, channelRefs } from './channel-refs';
 import { useActivity } from './mention-notifications';
 import { continuesGroup } from './chat-format';
 import { GifPicker } from './gif-picker';
@@ -67,14 +69,17 @@ function FileAttachment({attachment}:{attachment:Attachment}) {
 }
 // Também usado nas conversas privadas.
 export function LinkedMessage({text,showCard,mark}:{text:string;showCard?:boolean;mark:(value:string)=>ReactNode}) {
-  const links=useMemo(()=>messageLinks(text),[text]);
+  const links=useMemo(()=>{
+    const refs = channelRefs(text);
+    return messageLinks(text).filter(link => !refs.some(ref => link.start < ref.end && link.end > ref.start));
+  },[text]);
   // Até dois vídeos por mensagem, sem repetir o mesmo player.
   const videos=useMemo(()=>{const seen=new Set<string>();return links.map(link=>parseVideo(link.href,location.hostname)).filter(video=>video&&!seen.has(video.src)&&seen.add(video.src)).slice(0,2) as NonNullable<ReturnType<typeof parseVideo>>[];},[links]);
   const firstIsVideo=!!links[0]&&!!parseVideo(links[0].href);
   return <><p>{links.map((link,index)=>{
     const before=text.slice(index ? links[index-1].end : 0,link.start);
-    return <Fragment key={link.start}>{mark(before)}<a className="message-link" href={link.href} target="_blank" rel="noopener noreferrer" title={link.href}>{link.label}</a></Fragment>;
-  })}{mark(text.slice(links.at(-1)?.end ?? 0))}</p>{showCard && links[0] && !firstIsVideo && <LinkCard key={links[0].href} href={links[0].href}/>}{videos.map(video=><VideoPlayer key={video.src} video={video}/>)}</>;
+    return <Fragment key={link.start}>{before && <ChannelMentions value={before} mark={mark} />}<a className="message-link" href={link.href} target="_blank" rel="noopener noreferrer" title={link.href}>{link.label}</a></Fragment>;
+  })}<ChannelMentions value={text.slice(links.at(-1)?.end ?? 0)} mark={mark} /></p>{showCard && links[0] && !firstIsVideo && <LinkCard key={links[0].href} href={links[0].href}/>}{videos.map(video=><VideoPlayer key={video.src} video={video}/>)}</>;
 }
 export function GiphyMessage({id,reducedMotion}:{id:string;reducedMotion:boolean}) {
   const [playing,setPlaying]=useState(!reducedMotion);
@@ -91,9 +96,6 @@ export function ChannelChat({ name, channel, title, compact = false, visible = t
   const userId = user.id;
   const inputId = useId();
   const [messages, setMessages] = useState<TextMessage[]>([]);
-  const [caret,setCaret] = useState(0);
-  const [suggestionIndex,setSuggestionIndex] = useState(0);
-  const [dismissedAt,setDismissedAt] = useState(-1);
   const [draft, setDraft] = useState(() => { try { return sessionStorage.getItem('pg-draft-'+channel) || ''; } catch { return ''; } });
   const firstLink=useMemo(()=>messageLinks(draft)[0]?.href,[draft]);
   const [previewHref,setPreviewHref]=useState('');
@@ -136,13 +138,7 @@ export function ChannelChat({ name, channel, title, compact = false, visible = t
   const bottom = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const dialog = useRef<HTMLDialogElement>(null);
-  const query=mentionQuery(draft,caret);
-  const suggestions=query && dismissedAt!==caret ? profiles.filter(profile=>profile.id!==user.id && profile.name.toLocaleLowerCase('pt-BR').includes(query.query.trim().toLocaleLowerCase('pt-BR'))).slice(0,8) : [];
-  function insertMention(person:{name:string}) {
-    if(!query)return;const value=draft.slice(0,query.start)+'@'+person.name+' '+draft.slice(query.end);
-    const next=query.start+person.name.length+2;setDraft(value);setCaret(next);setDismissedAt(next);setSuggestionIndex(0);
-    requestAnimationFrame(()=>{textarea.current?.focus();textarea.current?.setSelectionRange(next,next);});
-  }
+  const mentions = useChatMentions(draft, setDraft, textarea, profiles.filter(profile => profile.id !== user.id));
   function displayName(id:string|null|undefined,fallback:string) {return profiles.find(person=>person.id===id)?.name || fallback;}
   function nameStyle(id:string|null|undefined) {const color=id?profiles.find(person=>person.id===id)?.nameColor:null;return color?{color}:undefined;}
   function markedText(value:string) {
@@ -242,12 +238,15 @@ export function ChannelChat({ name, channel, title, compact = false, visible = t
     const next=input.value.slice(0,start)+rich+input.value.slice(end);
     if(next.length>input.maxLength)return;
     event.preventDefault();
-    setDraft(next);setCaret(start+rich.length);setDismissedAt(-1);setSuggestionIndex(0);
+    setDraft(next);mentions.resetAt(start+rich.length);
     requestAnimationFrame(()=>input.setSelectionRange(start+rich.length,start+rich.length));
   }
   function removeFile(id:string) { const item=files.find(file=>file.id===id);if(item?.preview)URL.revokeObjectURL(item.preview);uploaded.current.delete(id);setFiles(previous=>previous.filter(file=>file.id!==id)); }
   async function send(event: FormEvent) {
-    event.preventDefault();const text=draft.trim();if((!text&&!files.length)||sending)return;
+    event.preventDefault();
+    const text = mentions.serialize(draft.trim());
+    if ((!text && !files.length) || sending) return;
+    if (text.length > 2000) { setError('A mensagem com menções precisa ter até 2000 caracteres. Encurte o texto e tente novamente.'); return; }
     if(!files.length){
       const temp={...pendingMessage(tempId.current--,user,channel,text,replyTo),linkPreview};
       setMessages(previous=>[...previous,temp]);setDraft('');setPreviewHref('');setReplyTo(null);setError('');atBottom.current=true;
@@ -346,9 +345,9 @@ export function ChannelChat({ name, channel, title, compact = false, visible = t
         onPointerUp={releasePress} onPointerCancel={releasePress}
         onContextMenu={event=>{if(held.current||now()-pressedAt.current<1500){event.preventDefault();return;}if((event.target as HTMLElement).closest('a,img,textarea'))return;event.preventDefault();openMenu(message,event.clientX,event.clientY);}}
         onClickCapture={event=>{if(now()-pressedAt.current<700){event.preventDefault();event.stopPropagation();}}}>
-        {grouped?<span className="message-gutter" aria-hidden="true">{time.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span>:<MessageAvatar message={message}/>}<div className="message-body">{grouped?<><span className="sr-only">{displayName(message.user_id,message.name)}, {time.toLocaleString('pt-BR')}</span>{options&&<div className="continuation-options">{options}</div>}</>:<header><strong style={nameStyle(message.user_id)}>{displayName(message.user_id,message.name)}</strong><time dateTime={time.toISOString()}>{time.toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</time>{options}</header>}{!message.pending&&pinned.find(message.id)&&<span className="message-pin-flag"><PinIcon size={12}/>Fixada</span>}{message.reply&&<button type="button" className="reply-reference" disabled={message.reply.deleted} title={message.reply.deleted?undefined:'Ir para a mensagem original'} onClick={()=>{if(message.reply&&!message.reply.deleted)void jumpToMessage(message.reply.id);}}>{message.reply.deleted?'Mensagem excluída':<><strong style={nameStyle(message.reply.user_id)}>{displayName(message.reply.user_id,message.reply.name || 'Participante')}</strong><span>{gifId(message.reply.text || '') ? 'GIF do GIPHY' : message.reply.text || 'Arquivo ou imagem'}</span></>}</button>}{gifId(message.text) ? <GiphyMessage id={gifId(message.text)!} reducedMotion={reducedMotion}/> : message.text&&<LinkedMessage text={message.text} showCard={message.linkPreview} mark={markedText}/>}{!!message.attachments?.length&&<div className="message-media">{message.attachments.map(attachment=>attachment.mime.startsWith('image/')?<ImageAttachment key={attachment.id} attachment={attachment} author={message.name} reducedMotion={reducedMotion} onOpen={(source,item)=>setViewer({source,attachment:item})}/>:<FileAttachment key={attachment.id} attachment={attachment}/>)}</div>}{message.pending==='failed'&&<div className="message-failed" role="alert">Não enviada.<button type="button" onClick={()=>{setError('');void deliver(message);}}>Tentar de novo</button><button type="button" onClick={()=>setMessages(previous=>previous.filter(item=>item.clientId!==message.clientId))}>Descartar</button></div>}</div></article>;})}<div ref={bottom}/>
+        {grouped?<span className="message-gutter" aria-hidden="true">{time.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span>:<MessageAvatar message={message}/>}<div className="message-body">{grouped?<><span className="sr-only">{displayName(message.user_id,message.name)}, {time.toLocaleString('pt-BR')}</span>{options&&<div className="continuation-options">{options}</div>}</>:<header><strong style={nameStyle(message.user_id)}>{displayName(message.user_id,message.name)}</strong><time dateTime={time.toISOString()}>{time.toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</time>{options}</header>}{!message.pending&&pinned.find(message.id)&&<span className="message-pin-flag"><PinIcon size={12}/>Fixada</span>}{message.reply&&<button type="button" className="reply-reference" disabled={message.reply.deleted} title={message.reply.deleted?undefined:'Ir para a mensagem original'} onClick={()=>{if(message.reply&&!message.reply.deleted)void jumpToMessage(message.reply.id);}}>{message.reply.deleted?'Mensagem excluída':<><strong style={nameStyle(message.reply.user_id)}>{displayName(message.reply.user_id,message.reply.name || 'Participante')}</strong><span>{gifId(message.reply.text || '') ? 'GIF do GIPHY' : channelLabel(message.reply.text || '') || 'Arquivo ou imagem'}</span></>}</button>}{gifId(message.text) ? <GiphyMessage id={gifId(message.text)!} reducedMotion={reducedMotion}/> : message.text&&<LinkedMessage text={message.text} showCard={message.linkPreview} mark={markedText}/>}{!!message.attachments?.length&&<div className="message-media">{message.attachments.map(attachment=>attachment.mime.startsWith('image/')?<ImageAttachment key={attachment.id} attachment={attachment} author={message.name} reducedMotion={reducedMotion} onOpen={(source,item)=>setViewer({source,attachment:item})}/>:<FileAttachment key={attachment.id} attachment={attachment}/>)}</div>}{message.pending==='failed'&&<div className="message-failed" role="alert">Não enviada.<button type="button" onClick={()=>{setError('');void deliver(message);}}>Tentar de novo</button><button type="button" onClick={()=>setMessages(previous=>previous.filter(item=>item.clientId!==message.clientId))}>Descartar</button></div>}</div></article>;})}<div ref={bottom}/>
     </div>
-    <div className="public-compose">{replyTo&&<div className="reply-compose"><span>Respondendo a <strong>{displayName(replyTo.user_id,replyTo.name)}</strong><small>{gifId(replyTo.text) ? 'GIF do GIPHY' : replyTo.text || 'Arquivo ou imagem'}</small></span><button type="button" className="button subtle" onClick={()=>setReplyTo(null)} aria-label="Cancelar resposta">×</button></div>}{suggestions.length>0&&<div className="mention-suggestions" id={inputId+"-mentions"} role="listbox" aria-label="Pessoas para mencionar">{suggestions.map((person,index)=><button key={person.id} type="button" role="option" aria-selected={index===Math.min(suggestionIndex,suggestions.length-1)} onPointerDown={event=>event.preventDefault()} onClick={()=>insertMention(person)}>{person.avatarUrl?<img className="member-avatar" src={person.avatarUrl} alt=""/>:<span className="member-avatar">{person.name.slice(0,2).toLocaleUpperCase('pt-BR')}</span>}<span>{person.name}</span></button>)}</div>}<p className="chat-sync" role="status">{sending?progress:status==='Histórico salvo'?'':status}</p>{files.length>0&&<div className="pending-attachments" aria-label="Anexos antes do envio">{files.map(item=><div className="pending-attachment" key={item.id}>{item.preview?<img src={item.preview} alt={'Prévia de '+item.file.name}/>:<span className="pending-file-icon" aria-hidden="true"><ClipIcon/></span>}<span>{item.file.name}</span><button className="icon-button" disabled={sending} aria-label={'Remover anexo '+item.file.name} onClick={()=>removeFile(item.id)}>×</button></div>)}</div>}
+    <div className="public-compose">{replyTo&&<div className="reply-compose"><span>Respondendo a <strong>{displayName(replyTo.user_id,replyTo.name)}</strong><small>{gifId(replyTo.text) ? 'GIF do GIPHY' : channelLabel(replyTo.text) || 'Arquivo ou imagem'}</small></span><button type="button" className="button subtle" onClick={()=>setReplyTo(null)} aria-label="Cancelar resposta">×</button></div>}{mentions.list}<p className="chat-sync" role="status">{sending?progress:status==='Histórico salvo'?'':status}</p>{files.length>0&&<div className="pending-attachments" aria-label="Anexos antes do envio">{files.map(item=><div className="pending-attachment" key={item.id}>{item.preview?<img src={item.preview} alt={'Prévia de '+item.file.name}/>:<span className="pending-file-icon" aria-hidden="true"><ClipIcon/></span>}<span>{item.file.name}</span><button className="icon-button" disabled={sending} aria-label={'Remover anexo '+item.file.name} onClick={()=>removeFile(item.id)}>×</button></div>)}</div>}
       {firstLink && <div className="compose-link-preview"><label><input type="checkbox" checked={linkPreview} disabled={sending}
         onChange={event=>setPreviewHref(event.target.checked ? firstLink : '')}/>Incluir prévia de {new URL(firstLink).hostname}</label>
         {linkPreview && <LinkCard key={firstLink} href={firstLink}/>}</div>}
@@ -356,7 +355,11 @@ export function ChannelChat({ name, channel, title, compact = false, visible = t
         <input ref={fileInput} type="file" multiple hidden onChange={event=>{addFiles(Array.from(event.target.files||[]));event.target.value='';}}/>
         <button type="button" className="compose-action" disabled={sending||files.length>=4} onClick={()=>fileInput.current?.click()} aria-label="Anexar arquivo" aria-describedby={inputId+'-files'} title={'Anexar arquivo (até '+limitMb+' MB)'}><ClipIcon/></button>
         <span id={inputId+'-files'} className="sr-only">Até {limitMb} MB por arquivo. Você também pode colar ou arrastar arquivos.</span>
-        <label className="sr-only" htmlFor={inputId}>{compact?'Mensagem para a call '+title:'Mensagem para '+title}</label><textarea ref={textarea} id={inputId} aria-autocomplete="list" aria-controls={suggestions.length?inputId+"-mentions":undefined} value={draft} onSelect={event=>setCaret(event.currentTarget.selectionStart)} onChange={event=>{setDraft(event.target.value);setCaret(event.target.selectionStart);setDismissedAt(-1);setSuggestionIndex(0);}} maxLength={2000} placeholder="Mensagem…" rows={1} disabled={sending&&files.length>0} onPaste={pasted} onKeyDown={event=>{if(event.nativeEvent.isComposing)return;if(suggestions.length){if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();setSuggestionIndex(current=>(current+(event.key==='ArrowDown'?1:-1)+suggestions.length)%suggestions.length);return;}if(event.key==='Escape'){event.preventDefault();setDismissedAt(caret);return;}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();insertMention(suggestions[Math.min(suggestionIndex,suggestions.length-1)]);return;}}if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();event.currentTarget.form?.requestSubmit();}}}/>
+        <label className="sr-only" htmlFor={inputId}>{compact?'Mensagem para a call '+title:'Mensagem para '+title}</label><textarea ref={textarea} id={inputId} aria-autocomplete="list" aria-controls={mentions.listId} aria-activedescendant={mentions.currentOption} value={draft}
+          onSelect={event=>mentions.setCaret(event.currentTarget.selectionStart)}
+          onChange={event=>{setDraft(event.target.value);mentions.resetAt(event.target.selectionStart);}}
+          maxLength={2000} placeholder="Mensagem…" rows={1} disabled={sending&&files.length>0} onPaste={pasted}
+          onKeyDown={event=>{if(event.nativeEvent.isComposing || mentions.onKeyDown(event))return;if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();event.currentTarget.form?.requestSubmit();}}}/>
         <button type="button" className="compose-action" disabled={sending||sendingGif} onClick={()=>setGifOpen(true)} aria-label="Enviar GIF da biblioteca" title="Abrir biblioteca de GIFs" aria-haspopup="dialog"><span className="gif-button-badge" aria-hidden="true">GIF</span></button>
         <button type="submit" className="compose-action compose-send" disabled={sending||(!draft.trim()&&!files.length)} aria-label={compact?'Enviar mensagem na call':'Enviar mensagem'} title="Enviar mensagem">
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true"><path d="m3 11 18-8-6.8 18-3.4-7.8L3 11Z"/><path d="m10.8 13.2 6.4-6.4"/></svg>

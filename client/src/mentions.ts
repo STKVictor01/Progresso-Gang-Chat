@@ -6,9 +6,10 @@ export function mentionRanges(text:string, names:string[]) {
   return Array.from(text.matchAll(pattern),match=>({start:match.index!+match[1].length,end:match.index!+match[0].length,name:match[2]}));
 }
 export function hasMention(text:string, name:string) { return mentionRanges(text,[name]).length>0; }
-export function mentionQuery(text:string, caret:number) {
+export function mentionQuery(text:string, caret:number, trigger:'@'|'#'='@') {
   const before=text.slice(0,caret);
-  const match=/(?:^|\s)@([^@\n]{0,32})$/u.exec(before);
+  const pattern = trigger === '#' ? /(?:^|[\s(])#([^@#\n]{0,48})$/u : /(?:^|\s)@([^@\n]{0,32})$/u;
+  const match=pattern.exec(before);
   if(!match)return null;
   return {start:caret-match[1].length-1,end:caret,query:match[1]};
 }

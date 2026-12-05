@@ -1914,3 +1914,10 @@ dialog.call-options-sheet {
 .pinned-empty { margin:16px 0 0; color:var(--text-2); }
 @media (max-width:767px) { .pinned-item-actions { width:100%; } .pinned-item-actions .button { flex:1 1 auto; min-height:44px; } }
 @media (max-width:767px) { .admin-dialog.pinned-dialog { width:100vw; max-width:100vw; } }
+
+/* Destaque para menções de canal no histórico e tipo na lista de sugestões. */
+.mention-suggestions [role=option] > span:not(.member-avatar) { min-width:0; overflow-wrap:anywhere; }
+.mention-suggestions [role=option] > small { margin-left:auto; color:var(--muted); white-space:nowrap; }
+.message-link.channel-mention { padding:0 4px; border-radius:4px; background:var(--accent-soft); box-decoration-break:clone; }
+.channel-mention > svg { vertical-align:-2px; margin-right:4px; }
+.channel-mention-unavailable { color:var(--muted); }

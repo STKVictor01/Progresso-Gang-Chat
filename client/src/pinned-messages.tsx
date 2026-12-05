@@ -1,3 +1,4 @@
+import { channelLabel } from './channel-refs';
 import { useCallback, useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { api } from './api';
@@ -15,7 +16,7 @@ async function failure(response:Response, fallback:string) {
 // eslint-disable-next-line react-refresh/only-export-components
 export function snippet(message:PinnedMessage) {
   if (gifId(message.text)) return 'GIF do GIPHY';
-  if (message.text) return message.text;
+  if (message.text) return channelLabel(message.text);
   const count = message.attachments?.length ?? 0;
   return count > 1 ? count + ' arquivos' : 'Arquivo ou imagem';
 }

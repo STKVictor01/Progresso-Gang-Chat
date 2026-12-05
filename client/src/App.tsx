@@ -1,7 +1,10 @@
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useMediaQuery } from './menu';
+import { OpenChannelContext } from './channel-mentions';
+import { channelTarget } from './channel-refs';
+import type { ChannelTarget } from './channel-refs';
 import { RoomContext, useRoomContext, TrackToggle, DisconnectButton, MediaDeviceMenu, StartAudio, useParticipants, useConnectionState, useIsSpeaking, useLocalParticipant, useTracks } from '@livekit/components-react';
 import { ConnectionState, DisconnectReason, Room, RoomEvent, Track, VideoPreset } from 'livekit-client';
 import type { Participant } from 'livekit-client';
@@ -335,9 +338,29 @@ function AuthenticatedApp() {
     finally { switching.current=false; setJoining(false); }
   }
   function selectVoice(id:VoiceId) { setSelectedVoice(id); setView('voice'); }
+  const openChannel = useCallback((target: ChannelTarget) => {
+    if (target.kind === 'text' && text.some(item => item.id === target.id)) {
+      setSelectedText(target.id); setView('text'); return true;
+    }
+    if (target.kind === 'voice' && voice.some(item => item.id === target.id)) {
+      setSelectedVoice(target.id); setView('voice'); return true;
+    }
+    return false;
+  }, [text, voice]);
+  useEffect(() => {
+    function openHash() {
+      const target = channelTarget(location.hash);
+      if (!target) return;
+      if (!openChannel(target)) setError('Este canal não está mais disponível.');
+      history.replaceState(history.state, '', location.pathname + location.search);
+    }
+    openHash();
+    window.addEventListener('hashchange', openHash);
+    return () => window.removeEventListener('hashchange', openHash);
+  }, [openChannel]);
   const currentText=text.some(channel=>channel.id===selectedText)?selectedText:text[0]?.id || 'general';
   const currentVoice=voice.some(channel=>channel.id===selectedVoice)?selectedVoice:voice[0]?.id || 'geral';
   const navigation:Navigation={selectedText:currentText,selectText:id=>{setSelectedText(id);setView('text');},name,view,setView,selectedVoice:currentVoice,selectVoice,activeVoice,joinVoice:id=>void joinVoice(id),joining,audio,setAudio,error,setError,callChatOpen,setCallChatOpen};
   const voiceBridge={active:Boolean(activeVoice),name:voice.find(channel=>channel.id===activeVoice)?.name || '',leave:async()=>{await room.disconnect();setActiveVoice(null);}};
-  return <div data-lk-theme="default" className="progresso-app"><RoomContext.Provider value={room}><div className="live-room lk-room-container"><CallPreferencesProvider><NavigationContext.Provider value={navigation}><ConnectionsProvider onShow={()=>setView('connections')} visible={view==='connections'}><PresenceProvider><PrivateCallProvider voice={voiceBridge} controlRef={privateCall}><ActivityProvider><Community /></ActivityProvider></PrivateCallProvider></PresenceProvider></ConnectionsProvider></NavigationContext.Provider></CallPreferencesProvider></div></RoomContext.Provider></div>;
+  return <div data-lk-theme="default" className="progresso-app"><RoomContext.Provider value={room}><div className="live-room lk-room-container"><CallPreferencesProvider><NavigationContext.Provider value={navigation}><OpenChannelContext.Provider value={openChannel}><ConnectionsProvider onShow={()=>setView('connections')} visible={view==='connections'}><PresenceProvider><PrivateCallProvider voice={voiceBridge} controlRef={privateCall}><ActivityProvider><Community /></ActivityProvider></PrivateCallProvider></PresenceProvider></ConnectionsProvider></OpenChannelContext.Provider></NavigationContext.Provider></CallPreferencesProvider></div></RoomContext.Provider></div>;
 }

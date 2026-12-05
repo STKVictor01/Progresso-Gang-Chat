@@ -13,6 +13,8 @@ import { usePrivateCall } from './private-call-context';
 import { PersonAvatar } from './person-avatar';
 import { Glyph } from './glyphs';
 import { GiphyMessage, LinkedMessage } from './channel-chat';
+import { useChatMentions } from './channel-mentions';
+import { channelLabel } from './channel-refs';
 import { GifPicker } from './gif-picker';
 import type { GifResult } from './gif-picker';
 import { gifId, gifMessage } from './giphy';
@@ -84,6 +86,7 @@ export function DirectChat({ conversation, visible, onBack }: { conversation: Co
   const uploaded = useRef(new Set<string>());
   const scroller = useRef<HTMLDivElement>(null), bottom = useRef<HTMLDivElement>(null), atBottom = useRef(true);
   const textarea = useRef<HTMLTextAreaElement>(null), fileInput = useRef<HTMLInputElement>(null), dialog = useRef<HTMLDialogElement>(null);
+  const mentions = useChatMentions(draft, setDraft, textarea);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const filesRef = useRef<PendingFile[]>([]);
 
@@ -180,7 +183,9 @@ export function DirectChat({ conversation, visible, onBack }: { conversation: Co
   }
   async function send(event?: FormEvent) {
     event?.preventDefault();
-    const text = draft.trim(); if ((!text && !files.length) || sending) return;
+    const text = mentions.serialize(draft.trim());
+    if ((!text && !files.length) || sending) return;
+    if (text.length > 2000) { setError('A mensagem com menções precisa ter até 2000 caracteres. Encurte o texto e tente novamente.'); return; }
     setSending(true); setError('');
     const signature = JSON.stringify({ text, replyTo: replyTo?.id ?? null, ids: files.map(item => item.id) });
     if (pending.current?.signature !== signature) pending.current = { signature, id: crypto.randomUUID() };
@@ -204,8 +209,10 @@ export function DirectChat({ conversation, visible, onBack }: { conversation: Co
   }
   async function saveEdit() {
     if (!editing) return;
+    const text = mentions.serialize(editing.text);
+    if (text.trim().length > 2000) { setError('A mensagem com menções precisa ter até 2000 caracteres. Encurte o texto e tente novamente.'); return; }
     try {
-      const response = await api('/api/dm/messages/' + editing.id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: editing.text }) });
+      const response = await api('/api/dm/messages/' + editing.id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
       if (!response.ok) throw Error(await requestError(response, 'Não foi possível editar.'));
       const updated = await response.json() as DirectMessage;
       setMessages(previous => merge(previous, [updated])); setEditing(null);
@@ -266,7 +273,7 @@ export function DirectChat({ conversation, visible, onBack }: { conversation: Co
             <div>
               <header className={grouped ? 'sr-only' : ''}><strong>{mine ? 'Você' : peer.name}</strong><time dateTime={new Date(message.timestamp).toISOString()}>{new Date(message.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</time></header>
               <div className="cx-message-tools"><MessageMenu message={message} mine={mine} onReply={() => { setReplyTo(message); textarea.current?.focus(); }} onEdit={() => setEditing({ id: message.id, text: message.text })} onDelete={() => void remove(message)} onReport={() => connections.report({ id: peer.id, name: peer.name }, message.id)} /></div>
-              {message.reply && <button type="button" className="reply-reference" disabled={message.reply.deleted} title={message.reply.deleted ? undefined : 'Ir para a mensagem original'} onClick={() => { if (message.reply && !message.reply.deleted) jumpTo(message.reply.id); }}>{message.reply.deleted ? 'Mensagem excluída' : <><strong>{message.reply.user_id === user.id ? 'Você' : peer.name}</strong><span>{gifId(message.reply.text || '') ? 'GIF do GIPHY' : message.reply.text || 'Anexo'}</span></>}</button>}
+              {message.reply && <button type="button" className="reply-reference" disabled={message.reply.deleted} title={message.reply.deleted ? undefined : 'Ir para a mensagem original'} onClick={() => { if (message.reply && !message.reply.deleted) jumpTo(message.reply.id); }}>{message.reply.deleted ? 'Mensagem excluída' : <><strong>{message.reply.user_id === user.id ? 'Você' : peer.name}</strong><span>{gifId(message.reply.text || '') ? 'GIF do GIPHY' : channelLabel(message.reply.text || '') || 'Anexo'}</span></>}</button>}
               {editing?.id === message.id ? <div className="cx-edit"><label className="sr-only" htmlFor={'edit-' + message.id}>Editar mensagem</label><textarea id={'edit-' + message.id} autoFocus value={editing.text} maxLength={2000} onChange={event => setEditing({ id: message.id, text: event.target.value })} onKeyDown={editorKey} /><div><button className="button subtle" onClick={() => setEditing(null)}>Cancelar</button><button className="button primary" onClick={() => void saveEdit()}>Salvar</button></div><small>Enter salva · Esc cancela</small></div>
                 : message.text && (gifId(message.text) ? <GiphyMessage id={gifId(message.text)!} reducedMotion={reducedMotion} /> : <><LinkedMessage text={message.text} mark={value => value} />{message.edited_at && <small className="cx-edited" title={'Editada em ' + new Date(message.edited_at).toLocaleString('pt-BR')}>(editada)</small>}</>)}
               {!!message.attachments?.length && <div className="message-media">{message.attachments.map(attachment => attachment.mime.startsWith('image/') ? <ImageAttachment key={attachment.id} attachment={attachment} author={mine ? user.name : peer.name} reducedMotion={reducedMotion} onOpen={(source, item) => setViewer({ source, attachment: item })} /> : <FileAttachment key={attachment.id} attachment={attachment} />)}</div>}
@@ -280,14 +287,15 @@ export function DirectChat({ conversation, visible, onBack }: { conversation: Co
     </div>
     <div className="public-compose cx-compose">
       {!conversation.canMessage ? <p className="cx-compose-blocked" role="status"><Glyph name="shield" size={18} />Não é possível enviar mensagens nesta conversa no momento.</p> : <>
-        {replyTo && <div className="reply-compose"><span>Respondendo a <strong>{replyTo.user_id === user.id ? 'você' : peer.name}</strong><small>{replyTo.text || 'Anexo'}</small></span><button type="button" className="button subtle" onClick={() => setReplyTo(null)} aria-label="Cancelar resposta">×</button></div>}
+        {replyTo && <div className="reply-compose"><span>Respondendo a <strong>{replyTo.user_id === user.id ? 'você' : peer.name}</strong><small>{channelLabel(replyTo.text) || 'Anexo'}</small></span><button type="button" className="button subtle" onClick={() => setReplyTo(null)} aria-label="Cancelar resposta">×</button></div>}
         {files.length > 0 && <div className="pending-attachments" aria-label="Anexos antes do envio">{files.map(item => <div className="pending-attachment" key={item.id}>{item.preview ? <img src={item.preview} alt={'Prévia de ' + item.file.name} /> : <span className="pending-file-icon" aria-hidden="true"><Glyph name="clip" /></span>}<span>{item.file.name}</span><button className="icon-button" disabled={sending} aria-label={'Remover anexo ' + item.file.name} onClick={() => removeFile(item.id)}>×</button></div>)}</div>}
         {emojiOpen && <div className="cx-emoji" role="group" aria-label="Emojis">{EMOJIS.map(emoji => <button key={emoji} type="button" onClick={() => insertEmoji(emoji)} aria-label={'Inserir ' + emoji}>{emoji}</button>)}</div>}
+        {mentions.list}
         <form className="cx-compose-row" onSubmit={send} onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => { event.preventDefault(); addFiles(Array.from(event.dataTransfer.files)); }}>
           <input ref={fileInput} type="file" multiple hidden onChange={event => { addFiles(Array.from(event.target.files || [])); event.target.value = ''; }} />
           <button type="button" className="cx-round" disabled={sending || files.length >= 4} onClick={() => fileInput.current?.click()} aria-label="Anexar imagem ou arquivo" title="Anexar (até 100 MB)"><Glyph name="clip" size={19} /></button>
           <label className="sr-only" htmlFor={inputId}>Mensagem para {peer.name}</label>
-          <textarea ref={textarea} id={inputId} rows={1} value={draft} maxLength={2000} disabled={sending} placeholder="Mensagem…" onPaste={event => { const pasted = Array.from(event.clipboardData.files); if (pasted.length) { event.preventDefault(); addFiles(pasted); } }} onChange={event => { setDraft(event.target.value); if (event.target.value) notifyTyping(); }} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
+          <textarea ref={textarea} id={inputId} aria-autocomplete="list" aria-controls={mentions.listId} aria-activedescendant={mentions.currentOption} rows={1} value={draft} maxLength={2000} disabled={sending} placeholder="Mensagem…" onPaste={event => { const pasted = Array.from(event.clipboardData.files); if (pasted.length) { event.preventDefault(); addFiles(pasted); } }} onChange={event => { setDraft(event.target.value); mentions.resetAt(event.target.selectionStart); if (event.target.value) notifyTyping(); }} onSelect={event => mentions.setCaret(event.currentTarget.selectionStart)} onKeyDown={event => { if (mentions.onKeyDown(event)) return; if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
           <button type="button" className="cx-round" aria-expanded={emojiOpen} onClick={() => setEmojiOpen(!emojiOpen)} aria-label="Escolher emoji" title="Emojis"><Glyph name="smile" size={19} /></button>
           <button type="button" className="cx-round cx-gif" disabled={sending || sendingGif} onClick={() => setGifOpen(true)} aria-label="Enviar GIF da biblioteca" title="GIFs" aria-haspopup="dialog"><span className="gif-button-badge" aria-hidden="true">GIF</span></button>
           <button className="cx-send" type="submit" disabled={sending || (!draft.trim() && !files.length)} aria-label="Enviar mensagem"><Glyph name="send" size={19} /></button>

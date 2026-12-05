@@ -1,3 +1,4 @@
+import { MenuButton } from './menu';
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
@@ -244,8 +245,10 @@ export function DirectChat({ conversation, visible, onBack }: { conversation: Co
       <div className="cx-chat-actions">
         <button className="cx-round" onClick={() => startCall(false)} disabled={!conversation.canCall || calls.busy} title={conversation.canCall ? 'Chamada de voz' : 'Esta pessoa não recebe suas chamadas'} aria-label="Iniciar chamada de voz"><Glyph name="phone" size={19} /></button>
         <button className="cx-round" onClick={() => startCall(true)} disabled={!conversation.canCall || calls.busy} title={conversation.canCall ? 'Chamada de vídeo' : 'Esta pessoa não recebe suas chamadas'} aria-label="Iniciar chamada de vídeo"><Glyph name="video" size={19} /></button>
-        <button className="cx-round" aria-pressed={conversation.muted} onClick={() => void connections.mute(conversation.id, !conversation.muted).catch(() => setError('Não foi possível alterar o silenciamento.'))} title={conversation.muted ? 'Reativar notificações' : 'Silenciar conversa'} aria-label={conversation.muted ? 'Reativar notificações da conversa' : 'Silenciar conversa'}><Glyph name={conversation.muted ? 'bellOff' : 'bell'} size={19} /></button>
-        <button className="cx-round" onClick={() => showProfile(peer.id)} title="Perfil, bloqueio e denúncia" aria-label="Perfil, bloqueio e denúncia"><Glyph name="user" size={19} /></button>
+        <MenuButton label="Mais opções da conversa" className="cx-round" items={[
+          { label: conversation.muted ? 'Reativar notificações' : 'Silenciar conversa', onSelect: () => void connections.mute(conversation.id, !conversation.muted).catch(() => setError('Não foi possível alterar o silenciamento.')) },
+          { label: 'Ver perfil e opções de segurança', onSelect: () => showProfile(peer.id) },
+        ]}><Glyph name="more" size={19} /></MenuButton>
       </div>
     </header>
     {inThisCall && calls.call?.state === 'active' && <p className="cx-call-banner" role="status"><Glyph name="phone" size={16} />Chamada em andamento com {peer.name}</p>}
@@ -283,10 +286,10 @@ export function DirectChat({ conversation, visible, onBack }: { conversation: Co
         <form className="cx-compose-row" onSubmit={send} onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => { event.preventDefault(); addFiles(Array.from(event.dataTransfer.files)); }}>
           <input ref={fileInput} type="file" multiple hidden onChange={event => { addFiles(Array.from(event.target.files || [])); event.target.value = ''; }} />
           <button type="button" className="cx-round" disabled={sending || files.length >= 4} onClick={() => fileInput.current?.click()} aria-label="Anexar imagem ou arquivo" title="Anexar (até 100 MB)"><Glyph name="clip" size={19} /></button>
+          <label className="sr-only" htmlFor={inputId}>Mensagem para {peer.name}</label>
+          <textarea ref={textarea} id={inputId} rows={1} value={draft} maxLength={2000} disabled={sending} placeholder="Mensagem…" onPaste={event => { const pasted = Array.from(event.clipboardData.files); if (pasted.length) { event.preventDefault(); addFiles(pasted); } }} onChange={event => { setDraft(event.target.value); if (event.target.value) notifyTyping(); }} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
           <button type="button" className="cx-round" aria-expanded={emojiOpen} onClick={() => setEmojiOpen(!emojiOpen)} aria-label="Escolher emoji" title="Emojis"><Glyph name="smile" size={19} /></button>
           <button type="button" className="cx-round cx-gif" disabled={sending || sendingGif} onClick={() => setGifOpen(true)} aria-label="Enviar GIF da biblioteca" title="GIFs" aria-haspopup="dialog"><span className="gif-button-badge" aria-hidden="true">GIF</span></button>
-          <label className="sr-only" htmlFor={inputId}>Mensagem para {peer.name}</label>
-          <textarea ref={textarea} id={inputId} rows={1} value={draft} maxLength={2000} disabled={sending} placeholder={'Mensagem para ' + peer.name} onPaste={event => { const pasted = Array.from(event.clipboardData.files); if (pasted.length) { event.preventDefault(); addFiles(pasted); } }} onChange={event => { setDraft(event.target.value); if (event.target.value) notifyTyping(); }} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
           <button className="cx-send" type="submit" disabled={sending || (!draft.trim() && !files.length)} aria-label="Enviar mensagem"><Glyph name="send" size={19} /></button>
         </form>
       </>}

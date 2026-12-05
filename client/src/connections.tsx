@@ -9,6 +9,7 @@ import { ConnectionsContext, STATUS_LABEL, useConnections } from './connections-
 import type { Conversation, ConnectionsData, OwnStatus, Person, Privacy } from './connections-context';
 import { usePrivateCall } from './private-call-context';
 import { Glyph } from './glyphs';
+import { MenuButton } from './menu';
 import { DirectChat } from './direct-chat';
 import { PersonAvatar } from './person-avatar';
 import './connections.css';
@@ -145,7 +146,7 @@ function ReportDialog({ person, messageId, onClose }: { person: { id: string; na
 }
 
 type Tab = 'online' | 'all' | 'pending' | 'blocked' | 'add' | 'privacy';
-const TAB_LABEL: Record<Tab, string> = { online: 'Online', all: 'Todos', pending: 'Pendentes', blocked: 'Bloqueados', add: 'Adicionar', privacy: 'Privacidade' };
+const TAB_LABEL: Record<Tab, string> = { online: 'Online', all: 'Todos', pending: 'Pendentes', blocked: 'Bloqueados', add: 'Adicionar', privacy: 'Privacidade e status' };
 function relativeTime(timestamp: number) {
   const date = new Date(timestamp), now = new Date();
   return date.toDateString() === now.toDateString() ? date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
@@ -161,8 +162,10 @@ function FriendActions({ person }: { person: Person }) {
   const run = (action: () => Promise<unknown>) => { setError(''); void action().catch(cause => setError(message(cause))); };
   return <>
     <button className="cx-round" title={'Mensagem para ' + person.name} aria-label={'Mensagem para ' + person.name} onClick={() => run(() => connections.openConversation(person.id))}><Glyph name="message" size={18} /></button>
-    <button className="cx-round" title={'Ligar para ' + person.name} aria-label={'Ligar para ' + person.name} disabled={calls.busy} onClick={() => run(() => calls.startWithUser(person.id, false))}><Glyph name="phone" size={18} /></button>
-    <button className="cx-round" title={'Chamada de vídeo com ' + person.name} aria-label={'Chamada de vídeo com ' + person.name} disabled={calls.busy} onClick={() => run(() => calls.startWithUser(person.id, true))}><Glyph name="video" size={18} /></button>
+    <MenuButton label={'Mais ações para ' + person.name} className="cx-round" items={[
+      { label: 'Chamada de voz', disabled: calls.busy, onSelect: () => run(() => calls.startWithUser(person.id, false)) },
+      { label: 'Chamada de vídeo', disabled: calls.busy, onSelect: () => run(() => calls.startWithUser(person.id, true)) },
+    ]}><Glyph name="more" size={18} /></MenuButton>
     {error && <span className="cx-inline-error" role="alert">{error}</span>}
   </>;
 }
@@ -200,6 +203,11 @@ function PrivacyPanel() {
   const save = (settings: Partial<Privacy> & { status?: OwnStatus }) => { setError(''); void connections.updateSettings(settings).catch(cause => setError(message(cause))); };
   const group = <K extends keyof Privacy>(field: K, title: string, options: [Privacy[K], string][]) => <fieldset className="cx-options"><legend>{title}</legend>{options.map(([value, label]) => <label key={value}><input type="radio" name={field} checked={me.privacy[field] === value} onChange={() => save({ [field]: value } as Partial<Privacy>)} />{label}</label>)}</fieldset>;
   return <section className="cx-panel-section">
+    <label className="cx-status-field">Seu status
+      <select value={me.status} onChange={event => save({ status: event.target.value as OwnStatus })}>
+        {(['online', 'away', 'busy', 'invisible'] as const).map(value => <option key={value} value={value}>{STATUS_LABEL[value]}</option>)}
+      </select>
+    </label>
     {group('friendRequests', 'Quem pode enviar solicitações de amizade', [['everyone', 'Todos da comunidade'], ['nobody', 'Ninguém']])}
     {group('messages', 'Quem pode enviar mensagens diretas', [['everyone', 'Todos da comunidade'], ['friends', 'Somente amigos']])}
     {group('calls', 'Quem pode ligar para você', [['friends', 'Somente amigos'], ['everyone', 'Todos da comunidade'], ['nobody', 'Ninguém']])}
@@ -224,11 +232,15 @@ export function ConnectionsView({ visible }: { visible: boolean }) {
   const [query, setQuery] = useState('');
   const [mobilePane, setMobilePane] = useState(false);
   const [error, setError] = useState('');
-  const [selfStatus, setSelfStatus] = useState<OwnStatus | null>(null);
   const region = useRef<HTMLElement>(null);
-  // Ao abrir a seção, o foco sai da barra lateral (que se recolhe) e vai para as Conexões.
+  const showPane = Boolean(active) || mobilePane;
   useEffect(() => { if (visible) region.current?.focus({ preventScroll: true }); }, [visible]);
-  const status = selfStatus ?? data?.me.status ?? 'online';
+  // No celular, o painel anterior some. Move o foco para o painel visível.
+  useEffect(() => {
+    if (!visible || !window.matchMedia('(max-width: 767px)').matches) return;
+    const target = showPane ? region.current?.querySelector<HTMLElement>('.cx-pane .cx-back') : region.current;
+    target?.focus({ preventScroll: true });
+  }, [visible, showPane]);
   const match = (person: Person) => person.name.toLocaleLowerCase('pt-BR').includes(query.trim().toLocaleLowerCase('pt-BR'));
   const friends = (data?.friends ?? []).filter(item => match(item.user)).sort((a, b) => a.user.name.localeCompare(b.user.name, 'pt-BR'));
   const online = friends.filter(item => item.user.status && item.user.status !== 'offline');
@@ -237,16 +249,20 @@ export function ConnectionsView({ visible }: { visible: boolean }) {
   const run = (action: () => Promise<unknown>) => { setError(''); void action().catch(cause => setError(message(cause))); };
   const choose = (next: Tab) => { setTab(next); connections.closeConversation(); setMobilePane(true); };
   if (!data) return <section className="connections-view cx-empty-state" hidden={!visible} aria-label="Conexões"><Glyph name="link2" size={34} /><h2>Conexões</h2><p role="status">{connections.error || 'Carregando suas conexões…'}</p>{connections.error && <button className="button subtle" onClick={() => void connections.refresh()}>Tentar novamente</button>}</section>;
-  const showPane = Boolean(active) || mobilePane;
   return <section ref={region} tabIndex={-1} className={'connections-view ' + (showPane ? 'pane-open' : '')} hidden={!visible} aria-label="Conexões">
     <aside className="cx-rail" aria-label="Amigos e conversas">
       <div className="cx-rail-head">
-        <div><span className="eyebrow">ESPAÇO PRIVADO</span><h1>Conexões</h1></div>
-        <label className="cx-self-status"><span className="sr-only">Seu status</span><i className={'cx-status cx-status-' + (status === 'invisible' ? 'offline' : status)} aria-hidden="true" /><select value={status} onChange={event => { const next = event.target.value as OwnStatus; setSelfStatus(next); run(async () => { try { await connections.updateSettings({ status: next }); } finally { setSelfStatus(null); } }); }}>{(['online', 'away', 'busy', 'invisible'] as const).map(value => <option key={value} value={value}>{STATUS_LABEL[value]}</option>)}</select></label>
+        <h1>Conexões</h1>
+        <div className="cx-rail-actions">
+          <button className="cx-round" type="button" onClick={() => choose('add')} title="Adicionar amigo" aria-label="Adicionar amigo"><Glyph name="plus" size={19} /></button>
+          <MenuButton label="Mais opções de Conexões" className="cx-round" items={[
+            { label: TAB_LABEL.privacy, onSelect: () => choose('privacy') },
+            { label: TAB_LABEL.blocked, onSelect: () => choose('blocked') },
+          ]}><Glyph name="more" size={19} /></MenuButton>
+        </div>
       </div>
-      <div className="cx-search"><Glyph name="search" size={17} /><label className="sr-only" htmlFor="cx-search">Pesquisar amigos e conversas</label><input id="cx-search" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Pesquisar amigos e conversas" /></div>
-      <button className="button primary cx-add-button" onClick={() => choose('add')}><Glyph name="plus" size={18} />Adicionar amigo</button>
-      <nav className="cx-tabs" aria-label="Amigos">{(['online', 'all', 'pending', 'blocked', 'privacy'] as const).map(value => <button key={value} className="cx-tab" aria-pressed={!active && tab === value} onClick={() => choose(value)}>{TAB_LABEL[value]}{value === 'online' && <span>{online.length}</span>}{value === 'all' && <span>{friends.length}</span>}{value === 'pending' && pendingCount > 0 && <span className="cx-count">{pendingCount}</span>}</button>)}</nav>
+      <div className="cx-search"><Glyph name="search" size={17} /><label className="sr-only" htmlFor="cx-search">Pesquisar amigos e conversas</label><input id="cx-search" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar amigos e conversas" /></div>
+      <nav className="cx-tabs" aria-label="Amigos">{(['online', 'all', 'pending'] as const).map(value => <button key={value} className="cx-tab" aria-pressed={!active && tab === value} onClick={() => choose(value)}>{TAB_LABEL[value]}{value === 'online' && <span>{online.length}</span>}{value === 'all' && <span>{friends.length}</span>}{value === 'pending' && pendingCount > 0 && <span className="cx-count">{pendingCount}</span>}</button>)}</nav>
       <h2 className="sidebar-section-label cx-rail-label">CONVERSAS RECENTES <span>{conversations.length}</span></h2>
       {conversations.length ? <ul className="cx-conversations">{conversations.map(item => <li key={item.id}><button className={'cx-conversation ' + (active?.id === item.id ? 'active' : '')} aria-current={active?.id === item.id ? 'page' : undefined} onClick={() => connections.openExisting(item)}>
         <PersonAvatar person={item.user} />

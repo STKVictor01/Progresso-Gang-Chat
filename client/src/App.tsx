@@ -11,7 +11,6 @@ import { useCallPreferences } from './call-preferences';
 import { microphoneOptions } from './call-settings';
 import { MediaFocusStage } from './media-focus';
 import { ChannelChat } from './channel-chat';
-import { useMediaQuery } from './menu';
 import { AccountGate, AdminPanel, useAccount } from './accounts';
 import { api } from './api';
 import { Soundboard } from './soundboard';
@@ -181,14 +180,14 @@ function PageHeader({openMenu, menuOpen, openMembers, membersOpen}: {openMenu: (
   const viewing = nav.view==='text' ? nav.selectedText : nav.callChatOpen && nav.activeVoice ? 'voice:'+nav.activeVoice : '';
   const somethingNew = [...text.map(item=>item.id),...CHANNELS.map(item=>'voice:'+item.id)].some(id=>id!==viewing && (activity.unread(id) || activity.mentions(id)>0));
   const channel = CHANNELS.find(c => c.id === nav.selectedVoice);
-  return <header className="page-header"><button className="mobile-menu-button" onClick={openMenu} aria-label={somethingNew ? 'Abrir canais, há mensagens novas' : 'Abrir canais'} aria-controls="community-sidebar" aria-expanded={menuOpen}><Icon name="menu" />{somethingNew && <span className="menu-unread-dot" aria-hidden="true" />}</button><div className="header-brand"><Brand />{site.tagline && <span className="header-tagline" title={site.tagline}>{site.tagline}</span>}</div><div className="channel-heading">{nav.view === 'connections' ? <Glyph name="link2" size={23} /> : <Icon name={nav.view === 'text' ? 'chat' : voiceChannels?.[nav.selectedVoice]?.length ? 'voice' : 'voiceQuiet'} size={23} />}<div><strong>{nav.view === 'connections' ? 'Conexões' : nav.view === 'text' ? '#'+text.find(c=>c.id===nav.selectedText)?.name : channel?.name}</strong><span>{nav.view === 'connections' ? 'Seu espaço privado, fora dos canais.' : nav.view === 'text' ? 'O papo continua. Com ou sem microfone.' : channel?.hint}</span></div></div><div className="header-actions"><InviteButton /><button className="members-toggle" onClick={openMembers} aria-label={'Ver membros, '+people.length+' online'} title="Membros" aria-controls="members-panel" aria-expanded={membersOpen}><Icon name="users" /><span aria-hidden="true">{people.length}</span></button><ProfileEditor variant="avatar" /></div></header>;
+  return <header className="page-header"><button className="mobile-menu-button" onClick={openMenu} aria-label={somethingNew ? 'Abrir canais, há mensagens novas' : 'Abrir canais'} aria-controls="community-sidebar" aria-expanded={menuOpen}><Icon name="menu" />{somethingNew && <span className="menu-unread-dot" aria-hidden="true" />}</button><div className="header-brand"><Brand />{site.tagline && <span className="header-tagline" title={site.tagline}>{site.tagline}</span>}</div><div className="channel-heading">{nav.view === 'connections' ? <Glyph name="link2" size={23} /> : <Icon name={nav.view === 'text' ? 'chat' : voiceChannels?.[nav.selectedVoice]?.length ? 'voice' : 'voiceQuiet'} size={23} />}<div><strong>{nav.view === 'connections' ? 'Conexões' : nav.view === 'text' ? '#'+text.find(c=>c.id===nav.selectedText)?.name : channel?.name}</strong><span>{nav.view === 'connections' ? 'Seu espaço privado, fora dos canais.' : nav.view === 'text' ? 'O papo continua. Com ou sem microfone.' : channel?.hint}</span></div></div><div className="header-actions">{nav.activeVoice && <CallControls channelName={CHANNELS.find(item => item.id === nav.activeVoice)?.name} />}<InviteButton /><button className="members-toggle" onClick={openMembers} aria-label={'Ver membros, '+people.length+' online'} title="Membros" aria-controls="members-panel" aria-expanded={membersOpen}><Icon name="users" /><span aria-hidden="true">{people.length}</span></button><ProfileEditor variant="avatar" /></div></header>;
 }
 
 function PublicChat() { const {name,view,selectedText}=useNavigation(); const {text}=useAccount(); return <ChannelChat key={selectedText} name={name} channel={selectedText} title={'#'+text.find(c=>c.id===selectedText)?.name} visible={view==='text'} />; }
-function VoiceControls() {
+function CallControls({ channelName }: { channelName?: string }) {
   const preferences = useCallPreferences();
   const navigation = useNavigation();
-  const mobile = useMediaQuery('(max-width: 767px), (pointer: coarse) and (max-height: 500px) and (max-width: 1000px)');
+  const connected = useConnectionState() === ConnectionState.Connected;
   const sheet = useRef<HTMLDialogElement>(null);
   const { isMicrophoneEnabled, isCameraEnabled, isScreenShareEnabled } = useLocalParticipant();
   const audioShares = useTracks([Track.Source.ScreenShareAudio], { onlySubscribed: false });
@@ -201,8 +200,8 @@ function VoiceControls() {
   const microphone = <TrackToggle source={Track.Source.Microphone} disabled={preferences.deafened || preferences.deafenBusy} captureOptions={microphoneOptions()} onDeviceError={deviceError} title={isMicrophoneEnabled ? 'Desligar microfone' : 'Ligar microfone'} aria-label={isMicrophoneEnabled ? 'Desligar microfone' : 'Ligar microfone'} />;
   const headphones = <button className="button deafen-toggle" aria-pressed={preferences.deafened} disabled={preferences.deafenBusy} title={preferences.deafened ? "Voltar a ouvir a call" : "Silenciar toda a call"} aria-label={preferences.deafened ? "Voltar a ouvir a call" : "Silenciar toda a call e o microfone"} onClick={() => void preferences.toggleDeafen()}><Icon name="headphones" />{preferences.deafened && <svg className="deafen-slash" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18" /></svg>}</button>;
   const camera = <TrackToggle source={Track.Source.Camera} onDeviceError={deviceError} title={isCameraEnabled ? 'Desligar câmera' : 'Ligar câmera'} aria-label={isCameraEnabled ? 'Desligar câmera' : 'Ligar câmera'} />;
-  const input = <MediaDeviceMenu kind="audioinput" aria-label="Escolher microfone">{mobile ? 'Microfone' : undefined}</MediaDeviceMenu>;
-  const videoInput = <MediaDeviceMenu kind="videoinput" aria-label="Escolher câmera">{mobile ? 'Câmera' : undefined}</MediaDeviceMenu>;
+  const input = <MediaDeviceMenu kind="audioinput" aria-label="Escolher microfone">Microfone</MediaDeviceMenu>;
+  const videoInput = <MediaDeviceMenu kind="videoinput" aria-label="Escolher câmera">Câmera</MediaDeviceMenu>;
   const output = <AudioOutputControl icon={<Icon name="chevron" size={16}/>} onUnsupported={() => navigation.setError('Seu navegador não permite escolher a saída de áudio aqui. Troque o dispositivo nas configurações de som do sistema.')} />;
   const share = typeof navigator.mediaDevices?.getDisplayMedia === 'function' && <div className="media-control share-control">
     <TrackToggle source={Track.Source.ScreenShare} captureOptions={{ audio: true, systemAudio: "include", suppressLocalAudioPlayback: false, ...sharePlanned.capture }} publishOptions={{ screenShareEncoding: sharePlanned.encoding, screenShareSimulcastLayers: sharePlanned.layers.map(layer => new VideoPreset(layer.width, layer.height, layer.maxBitrate, layer.maxFramerate)), degradationPreference: sharePlanned.degradationPreference, videoCodec: sharePlanned.videoCodec }} onDeviceError={deviceError} title={isScreenShareEnabled ? 'Parar transmissão' : 'Compartilhar tela'} aria-label={isScreenShareEnabled ? 'Parar transmissão' : 'Compartilhar tela'} />
@@ -214,35 +213,31 @@ function VoiceControls() {
     {navigation.activeVoice && <><MusicControl channel={navigation.activeVoice} key={'music:'+navigation.activeVoice}/><Soundboard channel={navigation.activeVoice} key={'sounds:'+navigation.activeVoice}/></>}
   </>;
   return <>
-    {mobile ? <>
-      <div className="phone-call-controls" role="group" aria-label="Controles da chamada">
-        {microphone}{headphones}{camera}
-        <button className="button phone-more" type="button" aria-label="Mais opções da call" aria-haspopup="dialog" onClick={()=>sheet.current?.showModal()}>
-          <svg width="20" height="6" viewBox="0 0 20 6" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="2"/><circle cx="10" cy="3" r="2"/><circle cx="17" cy="3" r="2"/></svg>
-          Mais
-        </button>
+    <button className="icon-button call-panel-trigger" type="button" aria-haspopup="dialog" aria-label="Controles da call"
+      title={channelName ? 'Controles da call · ' + channelName : 'Controles da call'} onClick={() => sheet.current?.showModal()}>
+      <Icon name="voice" size={19} /><span aria-hidden="true">Call</span><i className={connected ? 'connected' : ''} aria-hidden="true" />
+    </button>
+    <dialog className="admin-dialog call-options-sheet" ref={sheet} aria-label="Controles da call">
+      <header>
+        <div className="call-panel-title"><h2>{channelName || 'Call'}</h2><small role="status">{connected ? 'Conectado à call' : 'Reconectando…'}</small></div>
+        <button className="icon-button" type="button" onClick={() => sheet.current?.close()} aria-label="Fechar controles da call"><Icon name="close" /></button>
+      </header>
+      <div className="phone-call-controls" role="group" aria-label="Controles principais">
+        {microphone}{headphones}{camera}<LeaveCallButton />
       </div>
-      <dialog className="admin-dialog call-options-sheet" ref={sheet} aria-label="Opções da call">
-        <header><h2>Opções da call</h2><button className="button subtle" type="button" onClick={()=>sheet.current?.close()} aria-label="Fechar opções da call">Fechar</button></header>
+      <details className="call-panel-more">
+        <summary>Mais opções da call <Icon name="chevron" size={16} /></summary>
         <div className="sheet-resources">{resources}{share}</div>
         <h3>Dispositivos</h3>
         <div className="sheet-devices"><div>{input}</div><div>{videoInput}</div>{output}</div>
-      </dialog>
-    </> : <div className="call-controls" role="toolbar" aria-label="Controles da chamada">
-      <div className="control-group" role="group" aria-label="Comunicação">
-        <div className="media-control">{microphone}{input}</div>
-        <div className="media-control headphone-control">{headphones}{output}</div>
-      </div>
-      <div className="control-group" role="group" aria-label="Transmissão">
-        <div className="media-control">{camera}{videoInput}</div>{share}
-      </div>
-      <div className="control-group" role="group" aria-label="Recursos">{resources}</div>
-    </div>}
-    <span className="sr-only" role="status">{preferences.deafenError || (preferences.deafened ? "Call silenciada. O microfone permanecerá desligado ao voltar a ouvir." : "")}</span>
-    {isScreenShareEnabled && !localShareHasAudio && <p className="share-audio-notice" role="status">{firefox ? 'O Firefox está compartilhando a imagem, mas não captura o som da tela. Para transmitir som, abra o chat no Chrome ou Edge e compartilhe uma aba com áudio.' : 'Esta transmissão está sem áudio. Compartilhe novamente e marque a opção de áudio no seletor do navegador, se disponível.'}</p>}
+      </details>
+      {navigation.error && <p className="error-message" role="alert">{navigation.error}</p>}
+      <span className="sr-only" role="status">{preferences.deafenError || (preferences.deafened ? 'Call silenciada. O microfone permanecerá desligado ao voltar a ouvir.' : '')}</span>
+      {isScreenShareEnabled && !localShareHasAudio && <p className="share-audio-notice" role="status">{firefox ? 'O Firefox está compartilhando a imagem, mas não captura o som da tela. Para transmitir som, abra o chat no Chrome ou Edge e compartilhe uma aba com áudio.' : 'Esta transmissão está sem áudio. Compartilhe novamente e marque a opção de áudio no seletor do navegador, se disponível.'}</p>}
+    </dialog>
   </>;
 }
-// Sair fica no cabeçalho do bloco da call, junto do nome do canal.
+
 function LeaveCallButton() {
   const preferences = useCallPreferences();
   return <span className="leave-button-wrap" onClickCapture={() => { if (!preferences.deafened) playLeaveSound(0.4); }}><DisconnectButton className="leave-button" title="Sair da call" aria-label="Sair da call"><Icon name="leave" /></DisconnectButton></span>;
@@ -280,7 +275,7 @@ function Community() {
   const closeMenu = () => { if (menuOpen) setMenuOpen(false); };
   const closeMembers = () => { if (membersOpen) setMembersOpen(false); };
   const channel = CHANNELS.find(c=>c.id===nav.selectedVoice)!;
-  return <div className="app-shell room-shell community-shell"><MentionNotifications onOpen={channel=>{if(channel.startsWith("voice:")){const id=channel.slice(6);nav.selectVoice(id);if(nav.activeVoice===id)nav.setCallChatOpen(true);}else nav.selectText(channel);}} /><PageHeader openMenu={() => { setMembersOpen(false); setMenuOpen(true); }} menuOpen={menuOpen} openMembers={() => { setMenuOpen(false); setMembersOpen(true); }} membersOpen={membersOpen} /><Sidebar open={menuOpen} close={closeMenu} manage={kind=>{closeMenu();setChannelAdmin(kind);}} />{drawerOpen && <button className={'mobile-menu-backdrop' + (membersOpen ? ' for-members' : '')} aria-label={menuOpen ? 'Fechar canais' : 'Fechar membros'} onClick={menuOpen ? closeMenu : closeMembers} />}<main className="main-panel" id="principal">{nav.error && <div className="room-error" role="alert">{nav.error}<button className="icon-button" onClick={()=>nav.setError('')} aria-label="Fechar aviso"><Icon name="close" /></button></div>}<PublicChat /><ConnectionsView visible={nav.view === 'connections'} /><CallSounds /><section className="voice-view" hidden={nav.view !== 'voice'} aria-label={'Canal de voz '+channel.name}><span className="sr-only" role="status">{nav.joining ? 'Entrando na call…' : state===ConnectionState.Reconnecting || state===ConnectionState.SignalReconnecting ? 'Reconectando…' : ''}</span>{nav.activeVoice===channel.id ? <div className={"voice-content-row " + (nav.callChatOpen ? "call-chat-open" : "")}><MediaFocusStage channel={nav.activeVoice} /><aside className="call-chat-side" hidden={!nav.callChatOpen}><ChannelChat key={nav.activeVoice} name={nav.name} channel={"voice:"+nav.activeVoice} title={channel.name} compact visible={nav.callChatOpen && nav.view === "voice"} onClose={() => nav.setCallChatOpen(false)} /></aside></div> : <VoiceWelcome channel={channel} />}</section>{nav.activeVoice && <div className="voice-dock"><div className="voice-dock-row"><div className="voice-dock-label"><span className={'voice-dock-status' + (state===ConnectionState.Connected ? ' connected' : '')}><Icon name="voice" size={16} /><span><strong>{state===ConnectionState.Connected ? 'Conectado à call' : 'Reconectando…'}</strong><small>{CHANNELS.find(c=>c.id===nav.activeVoice)?.name}</small></span></span></div><div className="voice-dock-controls"><VoiceControls /></div><LeaveCallButton /></div></div>}<StartAudio label="Ativar áudio da sala" /><PersonalAudioRenderer /></main><MembersPanel open={membersOpen} close={closeMembers} />{channelAdmin&&<AdminPanel initialTab="channels" initialKind={channelAdmin} onClose={()=>setChannelAdmin(null)}/>}</div>;
+  return <div className="app-shell room-shell community-shell"><MentionNotifications onOpen={channel=>{if(channel.startsWith("voice:")){const id=channel.slice(6);nav.selectVoice(id);if(nav.activeVoice===id)nav.setCallChatOpen(true);}else nav.selectText(channel);}} /><PageHeader openMenu={() => { setMembersOpen(false); setMenuOpen(true); }} menuOpen={menuOpen} openMembers={() => { setMenuOpen(false); setMembersOpen(true); }} membersOpen={membersOpen} /><Sidebar open={menuOpen} close={closeMenu} manage={kind=>{closeMenu();setChannelAdmin(kind);}} />{drawerOpen && <button className={'mobile-menu-backdrop' + (membersOpen ? ' for-members' : '')} aria-label={menuOpen ? 'Fechar canais' : 'Fechar membros'} onClick={menuOpen ? closeMenu : closeMembers} />}<main className="main-panel" id="principal">{nav.error && <div className="room-error" role="alert">{nav.error}<button className="icon-button" onClick={()=>nav.setError('')} aria-label="Fechar aviso"><Icon name="close" /></button></div>}<PublicChat /><ConnectionsView visible={nav.view === 'connections'} /><CallSounds /><section className="voice-view" hidden={nav.view !== 'voice'} aria-label={'Canal de voz '+channel.name}><span className="sr-only" role="status">{nav.joining ? 'Entrando na call…' : state===ConnectionState.Reconnecting || state===ConnectionState.SignalReconnecting ? 'Reconectando…' : ''}</span>{nav.activeVoice===channel.id ? <div className={"voice-content-row " + (nav.callChatOpen ? "call-chat-open" : "")}><MediaFocusStage channel={nav.activeVoice} /><aside className="call-chat-side" hidden={!nav.callChatOpen}><ChannelChat key={nav.activeVoice} name={nav.name} channel={"voice:"+nav.activeVoice} title={channel.name} compact visible={nav.callChatOpen && nav.view === "voice"} onClose={() => nav.setCallChatOpen(false)} /></aside></div> : <VoiceWelcome channel={channel} />}</section><StartAudio label="Ativar áudio da sala" /><PersonalAudioRenderer /></main><MembersPanel open={membersOpen} close={closeMembers} />{channelAdmin&&<AdminPanel initialTab="channels" initialKind={channelAdmin} onClose={()=>setChannelAdmin(null)}/>}</div>;
 }
 export default function App() { return <AccountGate><AuthenticatedApp /></AccountGate>; }
 function AuthenticatedApp() {
